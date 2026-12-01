@@ -3168,3 +3168,18 @@ Connor expected website applicants on Onboarding; it only lists people on a job 
 **Fix first:** `profiles` — no client writes to `role` / `can_onboard` (move to `/api/users`, already admin-checked).
 
 **Done when:** a written table-by-table access list, migrations applied on dev then prod, and a click-through of each role on dev.
+
+---
+
+# Connor's requests — 2026-12-01 (#124–#131)
+
+Taken down by John after a talk with Connor. **Design only, nothing built.** Full notes and design questions: [`docs/connor-requests-2026-12-01.md`](connor-requests-2026-12-01.md).
+
+- **#124** — Timekeeping: filter / sort a day's crew by name or position (big days are hard for crew leads to scan).
+- **#125** — Timekeeping: a second position/specialty on the same record, so one person is never on a day twice. Big change, because pay, billing and invoices all read these rows. Probably belongs in the #2/#3/#4 workstream. Quick win to do first: warn when the same person is added twice on one day of one job.
+- **#126** — Replace the coordinator spreadsheet import/export with the sheet coordinators actually use (one tab per day: venue/date/request/call-time block plus a Count/Role/First/Last/Phone/Confirmed… table). The sample is in John's Downloads (`AES_HOU_26112329.xlsx`, not in the repo because it has phone numbers).
+- **#127** — Crew rating (preferred checkbox or 1–5 stars) that crew leads enter and see, used to decide who to cut early. The main problem is getting the ratings entered: ask at end of shift.
+- **#128** — Timekeeping: drag a person to the top. Needs a stored sort order per day per job.
+- **#129** — JotForm webhook "missing address": **researched 2026-12-01.** The webhook drops full state names ("Texas") and ZIP+4, so the address is incomplete and doesn't go to Paychex. 139 older applicants still have no street even though their application has one. Fix proposed, not built.
+- **#130** — Add Jr/Sr suffix and Date of Birth to the JotForm application, AOS and the Paychex mapping (helps with duplicates; Paychex needs them). DOB is PII, so decide who can see it.
+- **#131** — Master Calendar: fix "Add to Google", and add non-job events (meetings, payroll dates) that can also go to Google.
