@@ -19,12 +19,15 @@ describe("mailingAddress", () => {
   it("needs street, city, state and zip", () => {
     expect(mailingAddress({ ...aos, zip: "" })).toBeNull();
     expect(mailingAddress({ ...aos, city: " " })).toBeNull();
-    expect(mailingAddress({ ...aos, stateCode: "Louisiana" })).toBeNull();
+    expect(mailingAddress({ ...aos, street: "" })).toBeNull();
+    expect(mailingAddress({ ...aos, stateCode: "" })).toBeNull();
+    expect(mailingAddress({ ...aos, stateCode: "Metairie" })).toBeNull();
   });
-  it("upper-cases the state and formats a 9-digit zip", () => {
+  it("sends the state code and a 5-digit zip", () => {
     const a = mailingAddress({ ...aos, zip: "700011234" })!;
     expect(a.countrySubdivisionCode).toBe("LA");
-    expect(a.postalCode).toBe("70001-1234");
+    expect(a.postalCode).toBe("70001");
+    expect(mailingAddress({ ...aos, stateCode: "Louisiana" })!.countrySubdivisionCode).toBe("LA");
     expect(a.usageType).toBe("MAILING_ADDRESS");
   });
 });

@@ -6,7 +6,7 @@ What changed and when. Newest entries at the top.
 
 ### December 2 — v2.18.3
 - **Fixed: website applicants reaching Paychex with no address.** If someone typed their state in full on the application ("Texas"), AOS dropped it, and without a state it didn't send Paychex the address. AOS now turns state names into their 2-letter code, and accepts a ZIP+4 (it keeps the first five digits).
-- **Onboarding shows when an address isn't complete**, in red under the phone number ("Address has no state"). Click it to open their profile and fix it. The **Send to Paychex** confirm box says so too, **Missing info** has a new **Address not complete** choice, and the CSV lists it.
+- **Onboarding shows when an address isn't complete**, in red under the phone number ("Address has no state"). Paychex refuses an address that's missing the street, city, state or ZIP, so AOS only sends complete ones. Click the note to open their profile and fix it. The **Send to Paychex** confirm box says so too, **Missing info** has a new **Address not complete** choice, and the CSV lists it.
 - DC and PR are now in the State lists.
 
 ## November 2026
