@@ -18,6 +18,7 @@
 
 import { digits10, formatPhone, nameKey } from "@/lib/paychex/sync-plan";
 import { similarName } from "@/lib/onboarding/plan";
+import { stateCode, zip5 } from "@/lib/us-address";
 
 export const EMPLOYEE_APPLICATION_FORM_ID = "260385023196052";
 export const APPLICATION_SOURCE = "website-application";
@@ -55,8 +56,10 @@ export function tidyName(s: string): string {
   return t.toLowerCase().replace(/(^|[\s'-])([a-z])/g, (_, p, c) => p + c.toUpperCase());
 }
 
-const tidyState = (s: string) => (/^[a-z]{2}$/i.test(str(s)) ? str(s).toUpperCase() : str(s));
-const tidyZip = (s: string) => str(s).match(/^\d{5}/)?.[0] ?? "";
+// Not a state or ZIP we recognize: kept as typed in the one-line address, but
+// not written to the Employee record (contactColumns).
+const tidyState = (s: string) => stateCode(s) || str(s);
+const tidyZip = (s: string) => zip5(s) || str(s);
 
 function joinAddress(a: Omit<AppAddress, "text">): string {
   const street = [a.line1, a.line2].filter(Boolean).join(" ");
@@ -82,7 +85,7 @@ export function parseWebhook(raw: Record<string, unknown>, submissionId: string,
   const addr = (answer(raw, 5) ?? {}) as Record<string, unknown>;
   const parts = {
     line1: str(addr.addr_line1), line2: str(addr.addr_line2), city: tidyName(str(addr.city)),
-    state: tidyState(str(addr.state)), zip: str(addr.postal), country: str(addr.country),
+    state: tidyState(str(addr.state)), zip: tidyZip(str(addr.postal)), country: str(addr.country),
   };
   return {
     submissionId: str(submissionId),
@@ -122,7 +125,7 @@ export function parseCsvRow(row: Record<string, string>): Application {
   const words = tidyName(row["Full Name"] ?? "").split(" ").filter(Boolean);
   const text = str(row["Address"]);
   const bits = text.split(",").map((x) => x.trim());
-  const zip = bits.length >= 3 ? tidyZip(bits[bits.length - 1]) : "";
+  const zip = bits.length >= 3 ? zip5(bits[bits.length - 1]) : "";
   const state = zip ? tidyState(bits[bits.length - 2]) : "";
   return {
     submissionId: submissionIdFromResume(row[RESUME_COL] ?? ""),
@@ -281,8 +284,8 @@ function contactColumns(a: Application): Record<string, string> {
     c.address = [a.address.line1, a.address.line2].filter(Boolean).join(" ");
     c.city = a.address.city;
   }
-  if (/^[A-Z]{2}$/.test(a.address.state)) c.state_code = a.address.state;
-  if (/^\d{5}$/.test(a.address.zip)) c.zip = a.address.zip;
+  c.state_code = stateCode(a.address.state);
+  c.zip = zip5(a.address.zip);
   return Object.fromEntries(Object.entries(c).filter(([, v]) => v));
 }
 

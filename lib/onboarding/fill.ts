@@ -12,6 +12,7 @@
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { fillPaychexWorker, type FillResult } from "@/lib/paychex/api";
 import { hireDateFor, type AosFill } from "@/lib/paychex/fill";
+import { stateCode } from "@/lib/us-address";
 
 /** Their first day on a timesheet or a confirmed crew day, any time. */
 async function firstWorkDay(employeeKey: string): Promise<string | null> {
@@ -34,7 +35,7 @@ export async function aosFillFor(row: any): Promise<AosFill> {
     phone: row.phone ?? "",
     street: row.address ?? "",
     city: row.city ?? "",
-    stateCode: row.state_code || (/^[A-Za-z]{2}$/.test(row.state ?? "") ? row.state : ""),
+    stateCode: stateCode(row.state_code) || stateCode(row.state),
     zip: row.zip ?? "",
     hireDate: hireDateFor(applied, await firstWorkDay(row.employee_key)),
   };

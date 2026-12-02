@@ -51,6 +51,10 @@ describe("matchesFilters", () => {
     const noEmail = row("ne", { email: " " });
     const noPhone = row("np", { phone: "" });
     expect(missingLabel(row("n", { email: "", phone: "" }))).toBe("email, phone");
+    const noState = row("s", { addressGaps: ["state"] });
+    expect(missingLabel(noState)).toBe("address");
+    expect(matchesFilters(noState, f({ missing: "address" }), undefined, TODAY)).toBe(true);
+    expect(matchesFilters(row("ok", { addressGaps: [] }), f({ missing: "address" }), undefined, TODAY)).toBe(false);
     expect(matchesFilters(noEmail, f({ missing: "email" }), undefined, TODAY)).toBe(true);
     expect(matchesFilters(noPhone, f({ missing: "email" }), undefined, TODAY)).toBe(false);
     expect(matchesFilters(noPhone, f({ missing: "either" }), undefined, TODAY)).toBe(true);

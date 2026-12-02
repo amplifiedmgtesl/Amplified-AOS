@@ -6,6 +6,7 @@
 
 import type { NextRequest } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { addressGaps, stateCode } from "@/lib/us-address";
 import { buildApplicantRows, buildOnboardingRows, pairKey, windowRange, type Activity, type OnbEmployee, type OnboardingRow } from "./plan";
 
 export async function requireAdmin(req: NextRequest): Promise<string | null> {
@@ -33,7 +34,7 @@ export function todayLocal(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_York" }).format(new Date());
 }
 
-const EMP_COLS = "employee_key, full_name, first_name, last_name, email, phone, employment_type, rippling_employee_id, status, paychex_worker_id, paychex_invited_at, application_contact, applied_at, is_deleted";
+const EMP_COLS = "employee_key, full_name, first_name, last_name, email, phone, employment_type, rippling_employee_id, status, paychex_worker_id, paychex_invited_at, application_contact, applied_at, address, city, state, state_code, zip, is_deleted";
 
 export function toOnbEmployee(r: any): OnbEmployee {
   return {
@@ -49,6 +50,7 @@ export function toOnbEmployee(r: any): OnbEmployee {
     applicationContact: r.application_contact ?? null,
     // Stored as the local day at noon UTC (lib/jotform), so the date part is the day.
     appliedAt: r.applied_at ? String(r.applied_at).slice(0, 10) : null,
+    addressGaps: addressGaps({ street: r.address, city: r.city, state: stateCode(r.state_code) || r.state, zip: r.zip }),
   };
 }
 
