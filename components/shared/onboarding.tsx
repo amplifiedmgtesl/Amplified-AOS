@@ -22,6 +22,7 @@ import type { FillOutcome } from "@/lib/onboarding/fill";
 import { FILL_LABEL, type FillField } from "@/lib/paychex/fill";
 import PaychexAsOf, { announcePaychexReading } from "@/components/shared/paychex-as-of";
 import { appliedDifferences } from "@/lib/jotform/application";
+import { addressGapLabel } from "@/lib/us-address";
 import { useUserRole } from "@/lib/auth/use-user-role";
 import {
   matchesFilters, NO_FILTERS, onboardingCsv, onboardingCsvFilename, type OnbFilters,
@@ -385,8 +386,10 @@ export default function Onboarding() {
 
   const typeLabel = (t: string) => (t === "Employee" ? "Employee (W-2)" : "Contractor (1099)");
 
+  const gapNote = (r: OnboardingRow, sep = "\n") => (r.addressGaps?.length ? `${sep}${addressGapLabel(r.addressGaps)} (not sent)` : "");
+
   async function send(row: OnboardingRow) {
-    if (!confirm(`Send to Paychex?\n\n${row.name}\n${row.email}\n${typeLabel(row.employmentType)}\n\nPaychex will email them an onboarding invite.`)) return;
+    if (!confirm(`Send to Paychex?\n\n${row.name}\n${row.email}\n${typeLabel(row.employmentType)}${gapNote(row)}\n\nPaychex will email them an onboarding invite.`)) return;
     setBusyKey(row.employeeKey);
     let results = await postSend([row.employeeKey]);
     const held = results?.[0];
@@ -408,7 +411,7 @@ export default function Onboarding() {
     // Only people the filters show: a tick hidden by a filter isn't sent.
     const list = shown.filter((x) => picked.has(x.employeeKey) && ready(x));
     if (!list.length) return;
-    if (!confirm(`Send ${list.length} to Paychex?\n\n${list.map((x) => `• ${x.name} — ${x.email} — ${typeLabel(x.employmentType)}`).join("\n")}\n\nPaychex will email each of them an onboarding invite. Anyone Paychex may already have is skipped.`)) return;
+    if (!confirm(`Send ${list.length} to Paychex?\n\n${list.map((x) => `• ${x.name} — ${x.email} — ${typeLabel(x.employmentType)}${gapNote(x, " — ")}`).join("\n")}\n\nPaychex will email each of them an onboarding invite. Anyone Paychex may already have is skipped.`)) return;
     setBatchBusy(true);
     const all: SendOutcome[] = [];
     for (let i = 0; i < list.length; i += CHUNK) {
@@ -517,6 +520,13 @@ export default function Onboarding() {
         <div style={{ height: 6 }} />
         <EditCell value={row.phone} placeholder="phone" onSave={(v) => saveField(row, "phone", v)} />
         <Applied row={row} field="phone" onUse={saveField} />
+        {!!row.addressGaps?.length && (
+          <Link href={`/employee-directory/${encodeURIComponent(row.employeeKey)}`}
+            title="Paychex only gets a complete address. Open their profile to fix it."
+            style={{ display: "block", paddingTop: 4, fontSize: 12, color: "#b00", textDecoration: "underline" }}>
+            {addressGapLabel(row.addressGaps)}
+          </Link>
+        )}
       </td>
       <td>
         {row.duplicates.slice(0, 3).map((d) => (
@@ -581,7 +591,7 @@ export default function Onboarding() {
         <div><small>Missing info</small>
           <select value={filters.missing} onChange={(e) => setF("missing", e.target.value as OnbFilters["missing"])}>
             <option value="">Any</option><option value="either">Missing email or phone</option><option value="email">No email</option>
-            <option value="phone">No phone</option><option value="none">Has both</option>
+            <option value="phone">No phone</option><option value="address">Address not complete</option><option value="none">Has email and phone</option>
           </select></div>
         <div><small>Paychex</small>
           <select value={filters.paychex} onChange={(e) => setF("paychex", e.target.value as OnbFilters["paychex"])}>

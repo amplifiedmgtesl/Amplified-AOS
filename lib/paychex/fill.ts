@@ -8,12 +8,16 @@
  * Tested on the "Just Test" worker 2026-11-08 and against the Paychex spec:
  *  - a phone goes in as type PHONE / usageType PERSONAL. Paychex accepts
  *    MOBILE_PHONE only as BUSINESS, and John chose personal phone.
- *  - a mailing address goes in as STREET_ADDRESS / MAILING_ADDRESS and
- *    needs street, city, state and zip, so a partial address is skipped.
+ *  - a mailing address goes in as STREET_ADDRESS / MAILING_ADDRESS. Every
+ *    combination was tried 2026-12-02: Paychex refuses it (HTTP 400) if the
+ *    street, city, state or zip is missing; only the country is optional. So
+ *    a partial address is never sent. A saved address can't be deleted.
  *  - hire date, Non-exempt, location and organization are set with a PATCH
  *    (tested 10/30). Work state and the final Finish can't be set by the
  *    API; those stay in Flex.
  */
+
+import { addressGaps, stateCode, zip5 } from "@/lib/us-address";
 
 /** The values Connor uses when he completes a hire in Flex (10/30). */
 export const PAYCHEX_DEFAULTS = {
@@ -66,15 +70,12 @@ export function splitPhone(raw: string): { dialArea: string; dialNumber: string 
 
 /** A whole US mailing address, or null if any part is missing. */
 export function mailingAddress(a: AosFill): Record<string, string> | null {
-  const street = (a.street ?? "").trim();
-  const city = (a.city ?? "").trim();
-  const state = (a.stateCode ?? "").trim().toUpperCase();
-  const zip = digits(a.zip ?? "");
-  if (!street || !city || !/^[A-Z]{2}$/.test(state) || (zip.length !== 5 && zip.length !== 9)) return null;
+  // Same check as the red note on Onboarding.
+  if (addressGaps({ street: a.street, city: a.city, state: a.stateCode, zip: a.zip }).length) return null;
   return {
     type: "STREET_ADDRESS", usageType: "MAILING_ADDRESS",
-    streetLineOne: street, city, countrySubdivisionCode: state,
-    postalCode: zip.length === 9 ? `${zip.slice(0, 5)}-${zip.slice(5)}` : zip,
+    streetLineOne: a.street.trim(), city: a.city.trim(), countrySubdivisionCode: stateCode(a.stateCode),
+    postalCode: zip5(a.zip),
     countryCode: "US",
   };
 }

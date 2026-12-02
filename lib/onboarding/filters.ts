@@ -7,7 +7,7 @@ import { addDays, type OnboardingRow, type PaychexMatch } from "./plan";
 
 export type JobFilter = "" | "on" | "off";
 export type WhenFilter = "" | "past7" | "past14" | "past30" | "ahead";
-export type MissingFilter = "" | "email" | "phone" | "either" | "none";
+export type MissingFilter = "" | "email" | "phone" | "either" | "address" | "none";
 export type PaychexFilter = "" | "notSent" | "waiting" | "found" | "notFound";
 
 export type OnbFilters = {
@@ -27,7 +27,7 @@ const hasEmail = (r: OnboardingRow) => !!(r.email ?? "").trim();
 const hasPhone = (r: OnboardingRow) => !!(r.phone ?? "").trim();
 
 export function missingLabel(r: OnboardingRow): string {
-  return [hasEmail(r) ? "" : "email", hasPhone(r) ? "" : "phone"].filter(Boolean).join(", ");
+  return [hasEmail(r) ? "" : "email", hasPhone(r) ? "" : "phone", r.addressGaps?.length ? "address" : ""].filter(Boolean).join(", ");
 }
 
 /** Where they are with Paychex. `matches` undefined = not looked up yet. */
@@ -58,6 +58,7 @@ export function matchesFilters(
   if (f.missing === "email" && hasEmail(r)) return false;
   if (f.missing === "phone" && hasPhone(r)) return false;
   if (f.missing === "either" && hasEmail(r) && hasPhone(r)) return false;
+  if (f.missing === "address" && !r.addressGaps?.length) return false;
   if (f.missing === "none" && !(hasEmail(r) && hasPhone(r))) return false;
 
   const sent = !!(r.paychexInvitedAt || r.paychexWorkerId);

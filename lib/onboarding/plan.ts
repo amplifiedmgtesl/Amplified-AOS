@@ -14,6 +14,7 @@
 //   • Jr/Sr/II differs: possible only (father and son)
 // Pairs Connor has marked "not the same person" are skipped.
 
+import type { AddressPart } from "@/lib/us-address";
 import { digits10, levenshtein, nameKey, soundsAlikeName, splitPaychexName, type PaychexWorker } from "@/lib/paychex/sync-plan";
 
 export type OnbEmployee = {
@@ -30,6 +31,8 @@ export type OnbEmployee = {
   applicationContact?: { email?: string; phone?: string } | null;
   /** YYYY-MM-DD of their latest website application, if any. */
   appliedAt?: string | null;
+  /** Parts missing from their AOS address; Paychex only gets a complete one (#129). */
+  addressGaps?: AddressPart[];
 };
 
 export type Activity = {
