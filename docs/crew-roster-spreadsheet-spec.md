@@ -61,7 +61,8 @@ rows). Columns:
 |---|---|---|
 | Date | day | `event_date`, e.g. 2026-08-10 — the binding source of truth for the day (no day-of-week column, so there's nothing to leave inconsistent when copying a row) |
 | Shift | shift label | blank if job has no shifts |
-| Call / Start / End | day or quote line | times, display-only |
+| Call | day | display-only |
+| Start / End | the person's own times, else the day | **imported** (v2.19.0): saved per person when different from the day, and used by Add Crew from Job |
 | Position | position name | **dropdown** validated against the distinct-positions list on Valid Roles |
 | Specialty | specialty name | **dropdown that cascades from Position** — only that position's specialties are selectable, so only valid pairs |
 | **Employee** | **blank / pre-filled** | the one field they fill; list-validated against the Employees tab |

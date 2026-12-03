@@ -339,6 +339,9 @@ export function JobRequestCrewSection({
           jobRequestDayId: dayId,
           confirmed: false,
           sortOrder: created.length,
+          // Own times come from that day's roster sheet; the new day uses its own.
+          plannedIn1: undefined, plannedOut1: undefined,
+          plannedIn2: undefined, plannedOut2: undefined,
         };
         created.push(await upsertAssignment(copy));
       }
@@ -436,17 +439,18 @@ export function JobRequestCrewSection({
       const summary =
         `Import complete.\n\n` +
         `• ${result.assignmentsUpserted} crew loaded\n` +
+        (result.ownTimes ? `• ${result.ownTimes} with their own start/end times\n` : "") +
         (result.assignmentsDeleted ? `• ${result.assignmentsDeleted} removed\n` : "") +
         (result.employeesCreated ? `• ${result.employeesCreated} new employee${result.employeesCreated === 1 ? "" : "s"} added\n` : "") +
         (result.employeesUpdated ? `• ${result.employeesUpdated} employee contact${result.employeesUpdated === 1 ? "" : "s"} updated\n` : "") +
         (result.employeesLinked ? `• ${result.employeesLinked} matched to existing people\n` : "");
       const warnBlock = result.warnings.length
-        ? `\n⚠ Name check:\n` + result.warnings.map((w) => `• ${w}`).join("\n") + "\n"
+        ? `\n⚠ Please check:\n` + result.warnings.map((w) => `• ${w}`).join("\n") + "\n"
         : "";
       const tail = result.skipped.length
         ? `\n⚠ ${result.skipped.length} row${result.skipped.length === 1 ? "" : "s"} need attention. ` +
           `A refreshed file "${filename}" was downloaded — open it and check the Status column on the Crew tab, fix those rows, then re-upload.`
-        : `\nEverything imported cleanly${result.warnings.length ? " (aside from the name note above)" : " — no review needed"}. A refreshed copy "${filename}" was downloaded for your records.`;
+        : `\nEverything imported cleanly${result.warnings.length ? " (aside from the notes above)" : " — no review needed"}. A refreshed copy "${filename}" was downloaded for your records.`;
       window.alert(summary + warnBlock + tail);
     } catch (err: any) {
       flash(`Import failed: ${err?.message ?? err}`, false);

@@ -4,6 +4,12 @@ What changed and when. Newest entries at the top.
 
 ## December 2026
 
+### December 3 — v2.19.0
+- **Import Roster now keeps the Start and End times in the sheet.** Before, only the names, positions and shifts came in, and any times you changed were dropped. Now each person keeps their own times, so people can start at 8:00, 9:00 and 10:00, and Load In and Load Out can have different hours. **Add Crew from Job** fills in those times, and **Export Roster** shows them. Anyone left on the day's times still follows the day. Times are 24-hour (5 PM is 17:00), or type 5:00 PM. If a time can't be read or a shift looks too long, the import tells you who to check.
+- These are the **scheduled** times. Change them to the real in and out times before approving.
+- People already on the timesheet aren't changed by a new import. Import first, then click **Add Crew from Job**.
+- **Timekeeping opens on the job you were just in**, including from the left menu. If that job has no crew assigned, the message now names the job.
+
 ### December 2 — v2.18.3
 - **Fixed: website applicants reaching Paychex with no address.** If someone typed their state in full on the application ("Texas"), AOS dropped it, and without a state it didn't send Paychex the address. AOS now turns state names into their 2-letter code, and accepts a ZIP+4 (it keeps the first five digits).
 - **Onboarding shows when an address isn't complete**, in red under the phone number ("Address has no state"). Paychex refuses an address that's missing the street, city, state or ZIP, so AOS only sends complete ones. Click the note to open their profile and fix it. The **Send to Paychex** confirm box says so too, **Missing info** has a new **Address not complete** choice, and the CSV lists it.

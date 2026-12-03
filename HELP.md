@@ -239,7 +239,7 @@ This tab checks the job automatically and lists anything that needs fixing. See 
 - **↺** puts the person back on the day's normal times.
 - If a day says **Planned day window: none set**, the day has no times yet. Add them on Daily Requirements.
 
-**Rosters.** **Export Roster** downloads the crew list as a spreadsheet; **Import Roster** brings an edited list back in.
+**Rosters.** **Export Roster** downloads the crew list as a spreadsheet; **Import Roster** brings an edited list back in. Each person's **Start** and **End** come in with it as their planned times.
 
 ## Printing the job paperwork {#printing}
 

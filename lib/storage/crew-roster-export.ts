@@ -260,13 +260,20 @@ export async function gatherRoster(
     };
   };
 
+  /** The day's times, or this person's own when the import set them. */
+  const rowTimes = (m: ReturnType<typeof dayMeta>, a?: (typeof assignments)[number]) => ({
+    ...m,
+    start: a?.plannedIn1 || m.start,
+    end: a?.plannedOut1 || m.end,
+  });
+
   for (const t of targets) {
     const k = slotKey(t.dayId, t.shiftId, t.specialtyId);
     const pool = asgByKey.get(k) ?? [];
     const match = pool.find((a) => !consumed.has(a.id));
     if (match) consumed.add(match.id);
     const { posName } = positionNameForSpecialty(t.specialtyId);
-    const m = dayMeta(t.dayId);
+    const m = rowTimes(dayMeta(t.dayId), match);
     slots.push({
       ...m,
       shiftLabel: t.shiftId ? (shiftById.get(t.shiftId)?.label ?? "") : "",
@@ -288,7 +295,7 @@ export async function gatherRoster(
   for (const a of assignments) {
     if (consumed.has(a.id)) continue;
     const { posName, posId } = positionNameForSpecialty(a.specialtyId);
-    const m = dayMeta(a.jobRequestDayId);
+    const m = rowTimes(dayMeta(a.jobRequestDayId), a);
     slots.push({
       ...m,
       shiftLabel: a.shiftId ? (shiftById.get(a.shiftId)?.label ?? "") : "",
