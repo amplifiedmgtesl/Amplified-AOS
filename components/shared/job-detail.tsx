@@ -89,6 +89,10 @@ export default function JobDetail({
     if (target) {
       setForm({ ...target });
       setNotFound(false);
+      // Timekeeping reopens the active job, so the job you're looking at is the
+      // one it opens to, even from the left menu. Cancelled jobs aren't in
+      // Timekeeping's job list, so they never become the active one.
+      if (target.status !== "cancelled") setActiveJob(target.id);
       if (typeof window !== "undefined") {
         const wantTab = new URLSearchParams(window.location.search).get("tab");
         if (wantTab === "daily" || wantTab === "crew" || wantTab === "shifts" || wantTab === "attachments" || wantTab === "health") {

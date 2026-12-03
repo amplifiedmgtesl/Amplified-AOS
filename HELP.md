@@ -281,7 +281,7 @@ This tab checks the job automatically and lists anything that needs fixing. See 
 
 **Recording a job's time**
 
-1. Go to **Timekeeping** and choose the **Job**.
+1. Go to **Timekeeping**. It opens on the last job you had open. Check the **Job** at the top, and choose a different one if you need to.
 2. Click **Add Crew from Job**. Everyone on the job's Assigned Crew is brought in, one row per person per day. Their times start **blank**.
 3. Using the sign-in sheet, enter each person's real **Time IN** and **Time OUT**, and their second Time In/Out if they came back after a break.
 4. If someone worked who wasn't on the plan, click **+ Add Crew Member** and add them.
