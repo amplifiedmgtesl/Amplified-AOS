@@ -557,6 +557,12 @@ export type JobRequestAssignment = {
   confirmed: boolean;
   notes?: string;
   sortOrder: number;
+  /** Planned (scheduled) times for THIS worker, HH:MM 24h. Blank = the day's
+   *  start/end. Set by the roster import; pair 2 is unused on this branch. */
+  plannedIn1?: string;
+  plannedOut1?: string;
+  plannedIn2?: string;
+  plannedOut2?: string;
 };
 
 export type JobSheetWorker = {

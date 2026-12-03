@@ -19,6 +19,7 @@ import {
 } from "./job-request-assignments";
 import { loadJobRequestDays } from "./job-request-days";
 import { loadShifts } from "./job-request-shifts";
+import { parseSheetTime, resolveRowTimes } from "./crew-roster-times";
 import {
   gatherRoster,
   writeRosterWorkbook,
@@ -59,6 +60,9 @@ export type ParsedCrewRow = {
   positionName: string;
   specialtyName: string;
   employeeName: string;
+  /** HH:MM; "" = blank cell, null = not readable as a time. */
+  startTime: string | null;
+  endTime: string | null;
   confirmed: boolean;
   notes: string;
   dayId: string;
@@ -112,6 +116,14 @@ function cellDate(ws: any, row: number, col: number): string {
   };
   if (typeof v === "object" && !(v instanceof Date) && "result" in v) return norm((v as any).result);
   return norm(v);
+}
+
+/** Read a time cell as HH:MM (see parseSheetTime). */
+function cellTime(ws: any, row: number, col: number): string | null {
+  const v = ws.getCell(row, col)?.value;
+  if (v instanceof Date || typeof v === "number") return parseSheetTime(v);
+  if (v && typeof v === "object" && "result" in v) return parseSheetTime((v as any).result);
+  return parseSheetTime(cellStr(ws, row, col));
 }
 
 // ─── Parse ───────────────────────────────────────────────────────────────────
@@ -186,6 +198,8 @@ export async function parseRosterWorkbook(buffer: ArrayBuffer): Promise<ParsedRo
       positionName: cellStr(crewWs, n, CREW_COL.position).trim(),
       specialtyName: cellStr(crewWs, n, CREW_COL.specialty).trim(),
       employeeName: cellStr(crewWs, n, CREW_COL.employee).trim(),
+      startTime: cellTime(crewWs, n, CREW_COL.start),
+      endTime: cellTime(crewWs, n, CREW_COL.end),
       confirmed: cellStr(crewWs, n, CREW_COL.confirmed).trim().toLowerCase() === CONFIRMED_YES.toLowerCase(),
       notes: cellStr(crewWs, n, CREW_COL.notes).trim(),
       dayId: cellStr(crewWs, n, CREW_COL.dayId).trim(),
@@ -336,6 +350,8 @@ export type ImportResult = {
   employeesUpdated: number;
   assignmentsUpserted: number;
   assignmentsDeleted: number;
+  /** How many of those have their own start/end, different from the day's. */
+  ownTimes: number;
   skipped: { rowNumber: number; employeeName: string; reason: string }[];
   /** Non-blocking notices — e.g. a new employee whose First/Last didn't match
    *  the Full Name (Excel autocomplete), reconciled from the Full Name. */
@@ -405,6 +421,7 @@ export async function commitRosterImport(
     employeesUpdated: 0,
     assignmentsUpserted: 0,
     assignmentsDeleted: 0,
+    ownTimes: 0,
     skipped: [],
     warnings: [],
   };
@@ -473,6 +490,7 @@ export async function commitRosterImport(
   // copies the hidden cells too) and it still binds to the day the row shows.
   // Hidden ids are only a fallback when the visible value can't be resolved.
   const jobDays = await loadJobRequestDays(jobRequestId);
+  const dayById = new Map(jobDays.map((d) => [d.id, d]));
   const jobDayIds = new Set(jobDays.map((d) => d.id));
   const dayByDate = new Map(jobDays.map((d) => [d.eventDate, d.id]));
   const shifts = await loadShifts(jobRequestId);
@@ -541,6 +559,11 @@ export async function commitRosterImport(
     // (idempotent update); otherwise mint a fresh id. The hidden assignment_id
     // is intentionally NOT trusted — a copied row carries a stale one.
     const id = existingBySig.get(sig)?.id || newAssignmentId();
+    const times = resolveRowTimes(r.startTime, r.endTime, dayById.get(dayId) ?? {});
+    if (times.plannedIn1 || times.plannedOut1) result.ownTimes++;
+    if (times.warning) {
+      result.warnings.push(`${r.employeeName}, ${[r.eventDate, r.shiftLabel].filter(Boolean).join(" ")}: ${times.warning}.`);
+    }
     desired.push({
       id,
       jobRequestDayId: dayId,
@@ -551,6 +574,8 @@ export async function commitRosterImport(
       confirmed: r.confirmed,
       notes: r.notes || undefined,
       sortOrder: sortOrder++,
+      plannedIn1: times.plannedIn1,
+      plannedOut1: times.plannedOut1,
     });
   }
 

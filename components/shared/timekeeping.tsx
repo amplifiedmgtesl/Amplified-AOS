@@ -653,7 +653,9 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
     try {
       const slots = await loadJobCrewSlots(pickerKey);
       if (slots.length === 0) {
-        alert("This job has no per-day crew assignments yet. Add them on the Job Request → Assigned Crew tab first.");
+        // Name the job: the usual cause is being on a different job than you think.
+        const jobLabel = [currentJob?.jobNo, currentJob?.eventName].filter(Boolean).join(" — ") || "This job";
+        alert(`${jobLabel}\n\nNo crew is assigned to this job yet. Check that it's the right job, or add crew on its Assigned Crew tab.`);
         return;
       }
       // Dedupe key — same employee on same day + same shift counts as one row.
@@ -703,8 +705,8 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
           employeeKey: slot.employeeKey || null,
           workDate: slot.eventDate || undefined,
           endDate:  slot.eventDate || undefined,
-          timeIn1:  slot.startTime || "",
-          timeOut1: slot.endTime || "",
+          timeIn1:  slot.plannedIn1 || slot.startTime || "",
+          timeOut1: slot.plannedOut1 || slot.endTime || "",
           shiftId: slot.shiftId,
           isHoliday: isHol,
           holidayMultiplier: isHol ? effectiveHolidayMultiplier : null,
