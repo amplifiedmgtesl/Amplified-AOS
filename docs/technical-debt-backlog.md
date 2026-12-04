@@ -3176,7 +3176,7 @@ Connor expected website applicants on Onboarding; it only lists people on a job 
 Taken down by John after a talk with Connor. **Design only, nothing built.** Full notes and design questions: [`docs/connor-requests-2026-12-01.md`](connor-requests-2026-12-01.md).
 
 - **#124** — Timekeeping: filter / sort a day's crew by name or position (big days are hard for crew leads to scan).
-- **#125** — Timekeeping: a second position/specialty on the same record, so one person is never on a day twice. Big change, because pay, billing and invoices all read these rows. Probably belongs in the #2/#3/#4 workstream. Quick win to do first: warn when the same person is added twice on one day of one job.
+- **#125** — Timekeeping: one entry per person per day, with two lines for everyone. A second position, specialty or shift is a linked second row behind the scenes. **Designed 2026-12-04, not built.** Required before dev is promoted. Pay rules (5-hour minimum, daily overtime) are with Connor. Design: `docs/connor-requests-2026-12-01.md`.
 - **#126** — Replace the coordinator spreadsheet import/export with the sheet coordinators actually use (one tab per day: venue/date/request/call-time block plus a Count/Role/First/Last/Phone/Confirmed… table). The sample is in John's Downloads (`AES_HOU_26112329.xlsx`, not in the repo because it has phone numbers).
 - **#127** — Crew rating (preferred checkbox or 1–5 stars) that crew leads enter and see, used to decide who to cut early. The main problem is getting the ratings entered: ask at end of shift.
 - **#128** — Timekeeping: drag a person to the top. Needs a stored sort order per day per job.

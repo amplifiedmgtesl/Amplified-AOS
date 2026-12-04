@@ -1,17 +1,25 @@
 # Connor's requests — 2026-12-01
 
-John wrote these down after a talk with Connor on 2026-12-01. **Nothing is built yet. Each one needs a design and John's OK first.** Backlog ids #124–#131 (see `technical-debt-backlog.md`). The only research done so far is #129 (JotForm addresses), below.
+John wrote these down after a talk with Connor on 2026-12-01. **Only part of #129 is built (v2.18.3). Each of the others needs John's OK before it's built.** Backlog ids #124–#131 (see `technical-debt-backlog.md`). #129 was researched 12/01 and #125 designed 12/04; the rest have notes only.
 
 | # | Area | Request | Status |
 |---|---|---|---|
 | #124 | Timekeeping | Filter / sort a day's crew by name or position | needs design |
-| #125 | Timekeeping | Second position/specialty on the same record (no more two rows for one person on one day) | needs design |
+| #125 | Timekeeping | Second position/specialty on the same record (no more two rows for one person on one day) | **designed 12/04**, not built; pay rules open |
 | #126 | Import/export | Replace our coordinator spreadsheet import/export with the sheet the coordinators actually use | needs design |
 | #127 | Crew | Crew rating (preferred flag or 1–5 stars), entered and seen by crew leads | needs design |
 | #128 | Timekeeping | Drag a person to the top of the day's list (stored order per day per job) | needs design |
-| #129 | Onboarding | JotForm webhook "missing the address" | **researched** — causes found, fix not built |
+| #129 | Onboarding | JotForm webhook "missing the address" | **shipped v2.18.3** (12/02) and backfilled; "matches several records" still open |
 | #130 | JotForm + AOS | Add Jr/Sr suffix and Date of Birth to the application form and to AOS | needs design |
 | #131 | Master Calendar | "Add to Google" looks broken; add non-job events (meetings, payroll dates) that can go to Google too | needs design |
+
+## Order (John, 2026-12-04)
+
+Connor likes what's on dev. The first batch goes onto dev, then dev is promoted to prod.
+
+- **First batch:** #125 first (the others work on its one-entry-per-person layout), then #124, #128 and #131.
+- **After the promotion:** #126, #127, #130.
+- **Not started.** John will say when to build.
 
 ---
 
@@ -25,16 +33,80 @@ John wrote these down after a talk with Connor on 2026-12-01. **Nothing is built
 - Must work the same on `/lead` (crew-leader layout is separate from AppShell, see memory "crew-leader separate layout").
 - How does it work with #128 (manual order)? Suggestion: "My order" is the default sort, and Name and Position are other sort options. Filtering hides rows but never changes the stored order.
 
-## #125 — Timekeeping: two positions on one record
+**Found 12/04:** `sortForPrint` (`lib/jobs/print-format.ts`, used by the Time Clock and print sheets) can be reused. Select-all and the batch buttons must skip rows the filter hides.
 
-**Ask:** If someone works Position A in the morning and Position B in the afternoon, today that is two timekeeping rows. Capture the afternoon position/specialty on the same record, so one person never appears twice on one day. Connor says they're getting a lot of duplicates now, because they key everything into Timekeeping (see #126).
+## #125 — Timekeeping: one entry per person per day
 
-**Design questions (this one is big: pay, billing and invoices all read these rows)**
-- What changes in the data: a "second segment" on the row (position 2, specialty 2, time switched), or keep two rows and make the screen show them as one line?
-- Pay: OT/DT is worked out per person per day/week, so splitting hours between two pay rates must still add up. The Paychex / payroll export would need one earning line per position.
-- Billing: invoice pull and the pre-invoice report group by position/specialty (`lib/rates/timesheet-group-pricing.ts`). Each segment has to price at its own rate.
-- Fits with the planned-vs-actual / timesheet↔invoice redesign (#2/#3/#4). It may be cheaper to do it inside that work.
-- Separate quick win: warn (or block) when the same person is added twice on the same day of the same job, unless the second row is a real second position. That deals with accidental duplicates even before the bigger change.
+**Ask:** If someone works Position A in the morning and Position B in the afternoon, today that is two timekeeping rows. Connor wants one person to never appear twice on one day. **Required before dev is promoted** (John, 2026-12-04): AOS can't block a second row until one entry can hold a second position.
+
+**Where the second rows come from (code, dev `972abc6`)**
+- **Add Crew from Job** dedupes on person + day + **shift**, so someone assigned to Load In and Load Out gets two rows on purpose. John thinks this is what confused Connor and the crew leads. Not checked against prod data.
+- **+ Add Crew Member**, **Copy ↑ prev day** and **Copy → new day** never check whether the person is already on that day.
+
+### Layout (John's design, 2026-12-04)
+
+Everyone always has the same two lines. Line 1 is Time In/Out 1, line 2 is Time In/Out 2. There is one In, one Out and one Meal column.
+
+| Name | | Position | Specialty | Shift | In | Out | Meal | Hours | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| Maria Lopez | 1 | Stagehand | General | Load In | 8:00 | 12:00 | 0 | 8.00 | Pending |
+| | 2 | Stagehand | General | Load In | 13:00 | 17:00 | 0 | | |
+| John Smith | 1 | Stagehand | General | Load In | 8:00 | 12:00 | 0 | 8.00 | Pending |
+| | 2 | Stagehand | General | **Load Out** | 22:00 | 2:00 | 0 | | |
+| Dana Reed | 1 | Rigger | Up | Load In | 8:00 | 13:00 | 0 | 5.00 | Pending |
+| | 2 | Rigger | Up | Load In | | | 0 | | |
+
+- Line 2's position, specialty and shift start as a copy of line 1's. If line 1 changes, line 2 follows, unless someone already changed line 2.
+- Name, hours and status show once per person, for the whole day. Approve, reject, delete, No Show and reorder (#128) act on both lines together.
+- The empty Sign IN boxes come off the screen (R16) and stay on the printed sheets.
+- Start/End Date come off the line: the day heading has the date, and `computeTimeEntry` works out the end date. Moving a person to another day still needs a control.
+- Adding someone already on the day is refused and points to their entry.
+
+Rejected on the way here: a **+ 2nd position** button, and an extra line only for people with a second part. Both looked inconsistent or were confusing.
+
+### Data
+
+- **Position, specialty and shift all match → one `timesheet_entries` row**, as today, using both time pairs.
+- **Any of the three differs → a second row, linked to the first.** The main row holds In/Out 1 and the linked row holds In/Out 2 in its own `time_in2`/`time_out2`. Changing line 2 back to match folds it into one row again.
+- **Why not `position2`/`specialty2`/`shift2` columns on one row:** an entry can have only one invoice line (`invoice_line_id`) and be in only one payroll run entry. Two rows let each half bill and pay at its own rate with most invoice and payroll code unchanged.
+- **Why not a SQL view:** Timekeeping mostly edits, and a view that folds two rows into one can't be saved through without triggers. A read-only view for reports can be added later.
+
+Rules enforced in the database:
+1. A link column on `timesheet_entries`, blank on main rows.
+2. One **main** row per job + person + day. Existing double rows are exempt (how to exempt them is still to be worked out).
+3. At most **one** linked row per main row (unique on the link column).
+4. No chains: a linked row can't have its own linked row.
+5. A linked row has the same job, person and day as its main row, and follows it if they change.
+6. A linked row must differ from its main row in position, specialty or shift.
+7. Deleting the main row deletes the linked row. If either is approved, invoiced or in a payroll run, the delete is refused.
+
+One shared helper pairs the rows, and every screen that lists or counts people uses it: Timekeeping (and `/lead`), Timesheet Review, Time Clock, print sheets, pre-invoice report, Job Health and headcounts.
+
+The Time Clock shows the person once. They still sign in and out as 1 and 2, and AOS puts the second set on the right row.
+
+### Pay rules: open, John is asking Connor
+
+Doesn't block building on dev. **Needed before prod**, because changing a dropdown on line 2 can change someone's pay. Until then keep today's behavior, with the rule in one place.
+
+| Someone works | AOS today |
+|---|---|
+| 3 hrs on Load In + 3 hrs on Load Out | Pays 10 hrs: a 5-hour minimum per shift |
+| 3 hrs rigger + 3 hrs stagehand, same shift | Pays 6 hrs. If the job has no shifts, pays 10 (`applyDailyRulesToCandidates` groups by shift, else by position) |
+| 6 hrs + 6 hrs, different position or shift, overtime after 8 | No daily overtime, because each row is worked out alone. Same position and shift all day: 4 hrs overtime |
+
+1. Two shifts in one day: one 5-hour minimum, or one per shift?
+2. Two positions in one day: one 5-hour minimum, or one per position?
+3. Daily overtime: the whole day together, or each half alone? Same for pay and billing?
+4. Does anyone work three positions or shifts in one day on one job? This design holds two.
+
+### To work out while building
+- Assigned Crew allows a person once per shift per day, so three shifts would not fit on import.
+- Rows submitted from the staff app (`user_id` set) are skipped by the grid's save. Decide how line 2 works on them.
+- If both halves are quoted at a day rate, the invoice would charge two day rates. Flag it on screen.
+- Two employee records for one person still look like two people. Warn when names match; the real fix is merging.
+- If line 1 runs past midnight, line 2's real start is the next day.
+- Job Health must not report a linked row with no times as missing time.
+- Width with the billing columns on a laptop, and the layout on a phone.
 
 ## #126 — Coordinator spreadsheet: use the format they actually use
 
@@ -82,6 +154,8 @@ John wrote these down after a talk with Connor on 2026-12-01. **Nothing is built
 - Touch drag on phones (`/lead`), and up/down buttons as the fallback.
 - Works together with #124 (sort/filter) and #125 (one row per person).
 
+**Found 12/04:** no migration needed. `timesheet_entries.sort_order` already exists, is saved from the row's place in the list, and is what the grid loads by. `syncTimesheet` skips staff-app rows, so their order wouldn't save without a change.
+
 ## #129 — Onboarding: JotForm webhook "missing the address" (researched 2026-12-01)
 
 **Report:** Connor saw several new employees added without an address, but the address was in their JotForm application.
@@ -120,3 +194,5 @@ John wrote these down after a talk with Connor on 2026-12-01. **Nothing is built
 - Non-job events: a `calendar_events` table (title, start/end or all-day, repeats, notes, who can see it). Payroll dates could be generated from the pay schedule instead of typed in.
 - Google: the simple way is a per-event "Add to Google" template link. The better way is an AOS iCal feed (subscribe once and everything shows up and stays updated). The full Google Calendar API is the heaviest option.
 - Who can create events (admin/coordinator) and who sees them (crew leads?).
+
+**Found 12/04 (from the code, buttons not clicked yet):** "Add to Google" is a prefilled link. **Add All Visible Events** opens one tab per event, which browsers usually block. The single link drops the minutes (8:30 becomes 8:00), and an 11 PM start can produce an invalid end time. `addEvent` and `downloadVisibleEventsIcs` already exist in `master-calendar.tsx`, but nothing calls them.
