@@ -45,9 +45,10 @@ If this guide mentions a button you don't see, it belongs to another role.
 
 - Switch between **Month** and **Day** with the buttons at the top, and use **Prev** / **Next** to move through time. Click a day's number to see that day.
 - **Hover** over a job for a quick summary. **Click** it to open its profile, where you can add **Job Notes** and files, open the venue in **Google Maps**, or add it to your **Google Calendar**.
-- **Add All Visible Events to Google Calendar** copies everything you're looking at to your own calendar.
+- **+ Add Event** adds something that isn't a job, such as a meeting or a payroll date. These show in green. Click one to change it, delete it, or add it to Google Calendar.
+- **Download for Google Calendar** makes one file with every event showing. To load it, open Google Calendar on a computer, go to **Settings → Import & export → Import**, and choose the file.
 
-Jobs appear on the calendar when **Show in app calendar** is set to **Yes** on the job. To add something to the calendar, create a job (see *Setting up a job*).
+Jobs appear on the calendar when **Show in app calendar** is set to **Yes** on the job. To add a job, see *Setting up a job*.
 
 ## Clients {#clients}
 
@@ -282,27 +283,35 @@ This tab checks the job automatically and lists anything that needs fixing. See 
 **Recording a job's time**
 
 1. Go to **Timekeeping**. It opens on the last job you had open. Check the **Job** at the top, and choose a different one if you need to.
-2. Click **Add Crew from Job**. Everyone on the job's Assigned Crew is brought in, one row per person per day. Their times start **blank**.
-3. Using the sign-in sheet, enter each person's real **Time IN** and **Time OUT**, and their second Time In/Out if they came back after a break.
+2. Click **Add Crew from Job**. Everyone on the job's Assigned Crew is brought in, one entry per person per day. Their times start **blank**.
+3. Using the sign-in sheet, enter each person's real **In** and **Out** on line 1. If they came back after a break, enter their second In and Out on line 2.
 4. If someone worked who wasn't on the plan, click **+ Add Crew Member** and add them.
 5. If the crew clocked in at the **Time Clock**, their times are already filled in. Check them.
 
-A time past midnight shows **(+1)**, meaning the next day.
+A time past midnight shows a small **+1**, meaning the next day.
+
+**Two positions or shifts in one day.** Everyone has two lines. Line 2 has the same position, specialty and shift as line 1 until you change it. If someone worked one job in the morning and another in the afternoon, change them on line 2 and enter the second times there. Don't add the person again: each person can only be on a day once.
+
+**Finding people.** Type in **Find a name**, choose a position, or change the sort. The printed sheet always includes everyone.
+
+**Putting people in your own order.** With **My order** chosen and nothing filtered, drag the handle beside a name up or down, or click **⤒** to send them to the top of the day. The order is saved for everyone.
+
+**Wrong day?** Click **📅** beside the name to move the person to another day.
 
 **Always enter the actual times.** Use what's on the sign-in sheet or the Time Clock, even if it matches the plan. **Copy Planned** (tick rows, then use the button in the bar that appears) fills in the *planned* times instead. It is a **last resort**, only for when the real times can't be recovered, and it asks you for a reason, which is saved in the job's notes.
 
-**Greyed-out time boxes** mean the row is missing its **Position**, **Specialty** or **Shift**. Hover over the box to see which, fill it in, and the times unlock.
+**Greyed-out time boxes** mean the line is missing its **Position**, **Specialty** or **Shift**. Hover over the box to see which, fill it in, and the times unlock.
 
 **What each status means**
 
 - **Planned**: on the schedule; no time entered yet.
 - **Pending**: time entered, waiting for approval.
-- **No Show**: the person didn't turn up. An admin marks this with **No Show**; it's only available on rows without a time.
+- **No Show**: the person didn't turn up. An admin marks this with **No Show**; it's only available for people without a time.
 - **🔒 Approved**: approved and locked.
 - **🔒 Billed**: on an invoice and locked for good.
 - **Rejected**: sent back for correction.
 
-**Copying days.** **Copy ↑ prev day** and **Copy → new day…** copy the **people** from one day to another. Times start blank, so enter each person's actual times as usual.
+**Copying days.** **Copy ↑ prev day** and **Copy → new day…** copy the **people** from one day to another. Times start blank, so enter each person's actual times as usual. Anyone already on that day is skipped.
 
 **The Time Clock.** Crew leaders and admins can open the **⏱️ Time Clock** from here (see *Time Clock*).
 
@@ -314,8 +323,8 @@ A time past midnight shows **(+1)**, meaning the next day.
 
 1. Go to **Timesheet Review**. It opens on **Pending (needs approval)**.
 2. Narrow the list with **Employee**, **Job** or the dates.
-3. Check each row against the sign-in sheet.
-4. Tick the rows that are right and click **Approve**. Tick any that are wrong and click **Reject**.
+3. Check each person's day against the sign-in sheet. Someone who worked two positions or shifts shows both together.
+4. Tick the people whose time is right and click **Approve**. Tick any that are wrong and click **Reject**.
 
 **Other views:** **Planned (not yet worked)** shows rows still waiting for their times; useful for chasing missing timesheets after a job. **No Show**, **Approved** and **Rejected** show those rows.
 
@@ -355,8 +364,9 @@ It opens full screen in its own tab, signed in as you. The crew don't need login
 
 - Times are rounded to the nearest 5 minutes.
 - A shift that runs past midnight stays on the day it started.
+- Someone working two positions or shifts appears once. Their second one goes with **Time In 2** and **Time Out 2**.
 - **Punch NOT recorded**: the time didn't save. Write it down and enter it on Timekeeping.
-- **No position set — see your crew leader**: that person's row needs its position, specialty or shift. The crew leader fixes it on Timekeeping, then the person can clock in.
+- **No position set — see your crew leader**: that person's entry needs its position, specialty or shift. The crew leader fixes it on Timekeeping, then the person can clock in.
 
 ## After the job: reports and review {#reports}
 
@@ -489,7 +499,7 @@ Each problem says what's wrong, what it affects (**Downstream**) and, where poss
 | **Timesheet has crew but Assigned Crew is empty** | Warning | People were added straight to Timekeeping without being planned. Plan the crew on Assigned Crew so the paperwork and Time Clock work. |
 | **[n] assigned crew members have no shift** | Warning | The job has more than one shift and someone isn't on one. Their Timekeeping rows stay locked until a shift is set. |
 | **[n] assigned crew not yet confirmed** | Info | The job is within two days and some crew haven't confirmed. Check they're coming, then tick Confirmed. |
-| **[n] timesheet rows aren't on Assigned Crew** | Info | Someone worked who wasn't planned, usually a walk-up added on site. Nothing to do unless it's a mistake. |
+| **[n] timesheet entries aren't on Assigned Crew** | Info | Someone worked who wasn't planned, usually a walk-up added on site. Nothing to do unless it's a mistake. |
 
 ### Recording time
 
@@ -497,11 +507,12 @@ Each problem says what's wrong, what it affects (**Downstream**) and, where poss
 |---|---|---|
 | **No time entered: [n] people on [date]** | Warning | The day is over and these people still have no times. Enter their actual times, or mark them **No Show**. |
 | **Missing Time Out on [date]** | Warning | Someone has a Time In with no Time Out. Enter the Time Out. |
-| **[n] timesheet rows waiting for approval** | Warning | Time from past days hasn't been approved. Approve it on Timesheet Review. |
+| **[n] timesheet entries waiting for approval** | Warning | Time from past days hasn't been approved. Approve it on Timesheet Review. |
 | **Time Clock punch not on the timesheet** | Blocker | Someone clocked in or out at the Time Clock, but the time didn't save. Enter it by hand on Timekeeping. |
-| **[n] timesheet rows are missing a position, specialty or shift** | Warning | These rows are locked until they're filled in. Set them on Timekeeping. |
+| **[n] timesheet entries are missing a position, specialty or shift** | Warning | These are locked until they're filled in. Set them on Timekeeping. |
 | **Missing specialty: [name] · [date]** | Blocker | An approved row has no specialty, so it can't be priced or paid correctly. Unlock it, set the specialty, approve again. |
 | **Timesheet has rows on a date not on the job** | Warning | Usually a day copied to the wrong date. Fix the date, or add the day to Daily Requirements. |
+| **Day rate may count twice for [n] people** | Warning | They worked two positions or shifts on a Day Rate day, and each one gets its own day rate. Check the invoice and the payroll run. |
 | **Duplicate employee: [name]** | Warning | The same person appears under two employee records. Tell an admin so the records can be merged. |
 
 A day counts as **over** at noon the next day, so overnight shifts aren't flagged while they're still running.

@@ -99,7 +99,19 @@ Doesn't block building on dev. **Needed before prod**, because changing a dropdo
 3. Daily overtime: the whole day together, or each half alone? Same for pay and billing?
 4. Does anyone work three positions or shifts in one day on one job? This design holds two.
 
-### To work out while building
+### Built 2026-12-04 (branch `feature/one-entry-per-day`, not on prod)
+
+Migration `20261204a_linked_timesheet_entries.sql` is on dev only. Decisions made while building:
+- The link column is `linked_to_id`. `same_day_ok` exempts doubles that already existed and doubles made by an employee merge. Staff-app rows (`user_id` set) are outside the one-main-row rule, and their line 2 role can't be changed.
+- The day's status comes from the rows that have time. Approving or rejecting acts on those rows. Role, person, date and delete lock once any row is approved; times lock per line.
+- Time Clock captures and signatures are always saved against the main row, including line 2 punches.
+- Folding line 2 back deletes the linked row first, then saves the main row, in one write queue.
+- Picking line 1's position again on line 2 also takes its specialty, so it folds back in one step.
+- Changing the filter clears the ticked people. Printing ignores the filter and keeps the sort. Dragging works only in "My order" with no filter.
+- Pay and billing are unchanged from the table above. Job Health warns when someone worked both halves on a Day Rate day.
+- The sign-in sheet still prints someone twice if they're assigned to two shifts, because it reads Assigned Crew.
+
+### Questions raised before building
 - Assigned Crew allows a person once per shift per day, so three shifts would not fit on import.
 - Rows submitted from the staff app (`user_id` set) are skipped by the grid's save. Decide how line 2 works on them.
 - If both halves are quoted at a day rate, the invoice would charge two day rates. Flag it on screen.

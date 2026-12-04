@@ -2,7 +2,8 @@
 "use client";
 
 import { useMemo, useState, useEffect } from "react";
-import { combinedCalendarEvents, googleCalendarLink, parseHour } from "@/lib/store/calendar";
+import { combinedCalendarEvents, parseHour } from "@/lib/store/calendar";
+import { ALL_DAY, eventsToIcs, eventTitle, googleCalendarLink } from "@/lib/calendar/export";
 import { deleteEventById, loadEventProfiles, saveEventProfile, upsertManualEvent } from "@/lib/store/app-store";
 import { supabase } from "@/lib/supabase/client";
 import type { CalendarEvent } from "@/lib/store/types";
@@ -19,92 +20,99 @@ function monthMatrix(current: Date) {
 }
 
 
-function formatIcsDate(date: string, time?: string) {
-  const d = (date || "").replaceAll("-", "");
-  const raw = (time || "08:00").trim().toUpperCase();
-  const m = raw.match(/^(\d{1,2}):(\d{2})\s*(AM|PM)?$/);
-  let hour = 8;
-  let minute = 0;
-  if (m) {
-    hour = Number(m[1]);
-    minute = Number(m[2]);
-    const mer = m[3];
-    if (mer === "AM" && hour === 12) hour = 0;
-    if (mer === "PM" && hour !== 12) hour += 12;
-  } else {
-    const parts = raw.split(":").map(Number);
-    if (!Number.isNaN(parts[0])) hour = parts[0];
-    if (!Number.isNaN(parts[1])) minute = parts[1];
-  }
-  return `${d}T${String(hour).padStart(2,"0")}${String(minute).padStart(2,"0")}00`;
-}
-
-function escapeIcsText(value?: string) {
-  return (value || "")
-    .replace(/\\/g, "\\\\")
-    .replace(/\n/g, "\\n")
-    .replace(/,/g, "\\,")
-    .replace(/;/g, "\\;");
-}
-
-function downloadVisibleEventsIcs(events: CalendarEvent[]) {
-  if (!events.length) return;
-  const now = new Date();
-  const stamp = `${now.getUTCFullYear()}${String(now.getUTCMonth()+1).padStart(2,"0")}${String(now.getUTCDate()).padStart(2,"0")}T${String(now.getUTCHours()).padStart(2,"0")}${String(now.getUTCMinutes()).padStart(2,"0")}${String(now.getUTCSeconds()).padStart(2,"0")}Z`;
-
-  const body = events.map((e, idx) => {
-    const uid = `${e.id || idx}@amplified-operations-suite`;
-    const dtStart = formatIcsDate(e.startDate, e.startTime);
-    const dtEnd = formatIcsDate(e.endDate || e.startDate, e.endTime || e.startTime || "09:00");
-    const summary = escapeIcsText(`${e.client || "Client"} - ${e.eventName || "Event"}`);
-    const description = escapeIcsText([e.notes || "", e.venue || "", e.cityState || ""].filter(Boolean).join("\n"));
-    const location = escapeIcsText([e.venue || "", e.cityState || ""].filter(Boolean).join(", "));
-    return [
-      "BEGIN:VEVENT",
-      `UID:${uid}`,
-      `DTSTAMP:${stamp}`,
-      `DTSTART:${dtStart}`,
-      `DTEND:${dtEnd}`,
-      `SUMMARY:${summary}`,
-      `DESCRIPTION:${description}`,
-      `LOCATION:${location}`,
-      "END:VEVENT",
-    ].join("\r\n");
-  }).join("\r\n");
-
-  const ics = [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "PRODID:-//Amplified Event Solutions//Operations Suite//EN",
-    "CALSCALE:GREGORIAN",
-    "METHOD:PUBLISH",
-    body,
-    "END:VCALENDAR",
-  ].join("\r\n");
-
-  const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
+function downloadIcs(events: CalendarEvent[], name: string) {
+  const url = URL.createObjectURL(new Blob([eventsToIcs(events)], { type: "text/calendar;charset=utf-8" }));
   const a = document.createElement("a");
-  const datePart = new Date().toISOString().slice(0,10);
   a.href = url;
-  a.download = `amplified-visible-events-${datePart}.ics`;
-  document.body.appendChild(a);
+  a.download = `amplified-calendar-${name}.ics`;
   a.click();
-  document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+/** A meeting, a payroll date: typed into the calendar, no client, no job. */
+const isNonJob = (e: CalendarEvent) => e.source === "manual_calendar" && !e.client && !e.clientId;
+
+function timeText(e: CalendarEvent): string {
+  if (e.startTime === ALL_DAY) return ALL_DAY;
+  return [formatClock(e.startTime), formatClock(e.endTime)].filter(Boolean).join(" to ");
+}
+function whenText(e: CalendarEvent): string {
+  const dates = e.endDate && e.endDate !== e.startDate ? `${e.startDate} – ${e.endDate}` : e.startDate;
+  return [dates, timeText(e)].filter(Boolean).join(" · ");
+}
+
+type EventDraft = {
+  id: string | null; title: string; startDate: string; endDate: string;
+  allDay: boolean; startTime: string; endTime: string; venue: string; notes: string;
+};
+const newDraft = (date: string): EventDraft => ({
+  id: null, title: "", startDate: date, endDate: date, allDay: false, startTime: "09:00", endTime: "10:00", venue: "", notes: "",
+});
+
+function EventForm({ draft, onChange, onSave, onDelete, onClose, saved }: {
+  draft: EventDraft; onChange: (d: EventDraft) => void; onSave: () => void; onDelete: () => void; onClose: () => void;
+  /** The event as stored, when editing — what the Google link sends. */
+  saved: CalendarEvent | null;
+}) {
+  const set = (patch: Partial<EventDraft>) => onChange({ ...draft, ...patch });
+  return (
+    <div className="modal-backdrop hide-print" onClick={onClose}>
+      <form className="modal-panel" style={{ width: "min(520px,95vw)" }} onClick={(e) => e.stopPropagation()}
+        onSubmit={(e) => { e.preventDefault(); onSave(); }}>
+        <h2 className="section-title">{draft.id ? "Event" : "Add Event"}</h2>
+        <div className="grid" style={{ gap: 12 }}>
+          <label><small>Title</small>
+            <input required autoFocus value={draft.title} onChange={(e) => set({ title: e.target.value })} placeholder="Crew leader meeting" />
+          </label>
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+            <label><small>Starts</small>
+              <input type="date" required value={draft.startDate}
+                onChange={(e) => set({ startDate: e.target.value, endDate: draft.endDate < e.target.value ? e.target.value : draft.endDate })} />
+            </label>
+            <label><small>Ends</small>
+              <input type="date" required min={draft.startDate} value={draft.endDate} onChange={(e) => set({ endDate: e.target.value })} />
+            </label>
+            {!draft.allDay && <>
+              <label><small>From</small>
+                <input type="time" required value={draft.startTime} onChange={(e) => set({ startTime: e.target.value })} />
+              </label>
+              <label><small>To</small>
+                <input type="time" required value={draft.endTime} onChange={(e) => set({ endTime: e.target.value })} />
+              </label>
+            </>}
+          </div>
+          <label style={{ display: "flex", gap: 8, alignItems: "center" }}>
+            <input type="checkbox" checked={draft.allDay} onChange={(e) => set({ allDay: e.target.checked })} /> All day
+          </label>
+          <label><small>Location</small><input value={draft.venue} onChange={(e) => set({ venue: e.target.value })} /></label>
+          <label><small>Notes</small><textarea value={draft.notes} onChange={(e) => set({ notes: e.target.value })} /></label>
+        </div>
+        <div className="action-row" style={{ marginTop: 16 }}>
+          <button type="submit">Save</button>
+          {saved && <a className="badge" href={googleCalendarLink(saved)} target="_blank" rel="noreferrer">Add to Google Calendar</a>}
+          {saved && <button type="button" className="secondary" onClick={onDelete}>Delete</button>}
+          <button type="button" className="secondary" onClick={onClose} style={{ marginLeft: "auto" }}>Cancel</button>
+        </div>
+      </form>
+    </div>
+  );
 }
 
 function HoverCard({ e, onOpen, onDelete }: { e: CalendarEvent; onOpen: () => void; onDelete: () => void }) {
   return (
     <div className="hover-card" style={{ display: "block" }} onClick={(evt) => evt.stopPropagation()}>
-      <strong>{e.client || "Client"} — {e.eventName || "Event"}</strong>
-      <div className="muted" style={{ marginTop: 6 }}>{e.venue || "-"}</div>
-      <div className="muted">{e.venueAddress || "-"}</div>
-      <div className="muted">{e.cityState || "-"}</div>
-      <div className="muted">{e.startDate} {e.startTime ? `· ${formatClock(e.startTime)}` : ""} {e.endTime ? `to ${formatClock(e.endTime)}` : ""}</div>
+      <strong>{eventTitle(e)}</strong>
+      {isNonJob(e) ? (
+        e.venue && <div className="muted" style={{ marginTop: 6 }}>{e.venue}</div>
+      ) : <>
+        <div className="muted" style={{ marginTop: 6 }}>{e.venue || "-"}</div>
+        <div className="muted">{e.venueAddress || "-"}</div>
+        <div className="muted">{e.cityState || "-"}</div>
+      </>}
+      <div className="muted">{whenText(e)}</div>
       {e.googleMapsLink ? <div className="muted" style={{ marginTop: 6, wordBreak: "break-all" }}>{e.googleMapsLink}</div> : null}
       <div className="action-row" style={{ marginTop: 10 }}>
-        <button className="secondary" onClick={onOpen}>Open Job Profile</button>
+        <button className="secondary" onClick={onOpen}>{isNonJob(e) ? "Edit" : "Open Job Profile"}</button>
         <a className="badge" href={googleCalendarLink(e)} target="_blank" rel="noreferrer">Add to Google Calendar</a>
         <button className="secondary" onClick={onDelete}>Delete</button>
       </div>
@@ -131,30 +139,7 @@ export default function MasterCalendar() {
       .then(({ data }) => setClients((data ?? []).map((r: any) => ({ id: r.id, name: r.name }))));
   }, []);
 
-  const unique = {
-    clients: Array.from(new Set(events.map((e) => e.client).filter(Boolean))).sort(),
-    eventNames: Array.from(new Set(events.map((e) => e.eventName).filter(Boolean))).sort(),
-    venues: Array.from(new Set(events.map((e) => e.venue).filter(Boolean))).sort(),
-    venueAddresses: Array.from(new Set(events.map((e) => e.venueAddress || "").filter(Boolean))).sort(),
-    cities: Array.from(new Set(events.map((e) => e.city || "").filter(Boolean))).sort(),
-    states: Array.from(new Set(events.map((e) => e.state || "").filter(Boolean))).sort(),
-    maps: Array.from(new Set(events.map((e) => e.googleMapsLink || "").filter(Boolean))).sort()
-  };
-
-  const [manual, setManual] = useState({
-    client: "",
-    eventName: "",
-    venue: "",
-    venueAddress: "",
-    city: "",
-    state: "",
-    googleMapsLink: "",
-    startDate: selectedDate,
-    endDate: selectedDate,
-    startTime: "08:00",
-    endTime: "17:00",
-    notes: "",
-  });
+  const [draft, setDraft] = useState<EventDraft | null>(null);
   const [profileNotesDraft, setProfileNotesDraft] = useState("");
 
   const monthDays = monthMatrix(current);
@@ -168,32 +153,46 @@ export default function MasterCalendar() {
     return m;
   }, [events]);
 
+  // "Showing" is the month or the day on screen, not every event ever saved.
+  const monthKey = toDateKey(current).slice(0, 7);
+  const shownMonth = useMemo(() => events.filter((e) => (e.startDate || "").startsWith(monthKey)), [events, monthKey]);
+  const defaultDate = () => { const today = toDateKey(new Date()); return today.startsWith(monthKey) ? today : `${monthKey}-01`; };
   const dayEvents = useMemo(() => events.filter((e) => (e.startDate || "") === selectedDate), [events, selectedDate]);
 
-  function addEvent() {
+  const shown = mode === "day" ? dayEvents : shownMonth;
+
+  function saveDraft() {
+    if (!draft) return;
+    const existing = draft.id ? events.find((e) => e.id === draft.id) : undefined;
     const row: CalendarEvent = {
-      id: `manual-${Date.now()}`,
-      source: "manual_calendar",
-      client: manual.client,
-      eventName: manual.eventName,
-      venue: manual.venue,
-      venueAddress: manual.venueAddress,
-      city: manual.city,
-      state: manual.state,
-      cityState: [manual.city, manual.state].filter(Boolean).join(", "),
-      googleMapsLink: manual.googleMapsLink,
-      startDate: manual.startDate,
-      endDate: manual.endDate,
-      startTime: manual.startTime,
-      endTime: manual.endTime,
-      notes: manual.notes,
-      status: "potential",
+      ...(existing ?? { source: "manual_calendar", client: "", cityState: "", status: "event" }),
+      id: draft.id ?? `manual-${Date.now()}`,
+      eventName: draft.title.trim(),
+      venue: draft.venue.trim(),
+      startDate: draft.startDate,
+      endDate: draft.endDate,
+      startTime: draft.allDay ? ALL_DAY : draft.startTime,
+      endTime: draft.allDay ? "" : draft.endTime,
+      notes: draft.notes,
     };
     upsertManualEvent(row);
+    setDraft(null);
+    setSelectedDate(row.startDate);
+    setCurrent(new Date(`${row.startDate}T00:00:00`));
     setRefreshKey((x) => x + 1);
   }
 
   function openJobProfile(event: CalendarEvent) {
+    if (isNonJob(event)) {
+      const allDay = event.startTime === ALL_DAY;
+      setHoveredEventId("");
+      setDraft({
+        id: event.id, title: event.eventName, startDate: event.startDate, endDate: event.endDate || event.startDate, allDay,
+        startTime: allDay ? "09:00" : event.startTime, endTime: allDay ? "10:00" : event.endTime,
+        venue: event.venue, notes: event.notes,
+      });
+      return;
+    }
     setSelectedEventId(event.id);
     setProfileNotesDraft(profiles[event.id]?.notes || event.notes || "");
     setClientIdDraft(event.clientId ?? "");
@@ -221,10 +220,11 @@ export default function MasterCalendar() {
     // Soft delete (sets is_deleted=true), but still confirm — the event
     // disappears from every view and any linked_job_request_id pointer
     // stops resolving in the calendar UI.
-    if (!confirm("Delete this calendar event? It will be hidden from all views (soft delete — recoverable via SQL).")) return;
+    if (!confirm("Delete this calendar event?")) return;
     deleteEventById(eventId);
     if (selectedEventId === eventId) setSelectedEventId("");
     if (hoveredEventId === eventId) setHoveredEventId("");
+    setDraft(null);
     setRefreshKey((x) => x + 1);
   }
 
@@ -237,20 +237,18 @@ export default function MasterCalendar() {
           <button className={mode === "day" ? "" : "secondary"} onClick={() => setMode("day")}>Day</button>
           <button className="secondary" onClick={() => setCurrent(new Date(current.getFullYear(), current.getMonth() - 1, 1))}>Prev</button>
           <button className="secondary" onClick={() => setCurrent(new Date(current.getFullYear(), current.getMonth() + 1, 1))}>Next</button>
-          <input type="date" value={selectedDate} onChange={(e) => { setSelectedDate(e.target.value); setManual((m) => ({ ...m, startDate: e.target.value, endDate: e.target.value })); }} style={{ width: 180 }} />
-          <span className="badge">Visible events: {events.length}</span>
+          <input type="date" value={selectedDate} onChange={(e) => setSelectedDate(e.target.value)} style={{ width: 180 }} />
+          <button onClick={() => setDraft(newDraft(mode === "day" ? selectedDate : defaultDate()))}>+ Add Event</button>
+          <button
+            className="secondary"
+            disabled={shown.length === 0}
+            onClick={() => downloadIcs(shown, mode === "day" ? selectedDate : monthKey)}
+            title="One file with every event showing. In Google Calendar on a computer: Settings → Import & export → Import."
+          >
+            Download for Google Calendar ({shown.length})
+          </button>
         </div>
       </div>
-
-<div className="card hide-print">
-  <h2 className="section-title">Google Calendar Sync</h2>
-  <div className="action-row">
-    <button className="secondary" onClick={() => events.forEach((e) => window.open(googleCalendarLink(e), "_blank", "noopener,noreferrer"))}>
-      Add All Visible Events to Google Calendar
-    </button>
-    <span className="muted">This calendar only shows saved job requests and quoted/booked events.</span>
-  </div>
-</div>
 
 {mode === "month" ? (
         <div className="calendar-shell calendar-shell-open">
@@ -265,18 +263,18 @@ export default function MasterCalendar() {
               const items = monthEventsByDay.get(key) || [];
               const outside = d.getMonth() !== current.getMonth();
               return (
-                <div key={idx} className={`month-cell ${outside ? "outside" : ""}`} onClick={() => { setSelectedDate(key); setManual((m)=>({ ...m, startDate:key, endDate:key })); setMode("day"); }}>
+                <div key={idx} className={`month-cell ${outside ? "outside" : ""}`} onClick={() => { setSelectedDate(key); setMode("day"); }}>
                   <div className="cell-date">{d.getDate()}</div>
                   {items.slice(0, 4).map((e) => (
                     <div
                       key={e.id}
-                      className="event-pill"
+                      className={`event-pill${isNonJob(e) ? " event-nonjob" : ""}`}
                       onMouseEnter={(evt) => { evt.stopPropagation(); setHoveredEventId(e.id); }}
                       onMouseLeave={(evt) => { evt.stopPropagation(); setHoveredEventId((cur) => cur === e.id ? "" : cur); }}
                       onClick={(evt) => { evt.stopPropagation(); openJobProfile(e); }}
                       style={{ position: "relative" }}
                     >
-                      {e.client || "Client"} — {e.eventName || "Event"}
+                      {eventTitle(e)}
                       {hoveredEventId === e.id ? <HoverCard e={e} onOpen={() => openJobProfile(e)} onDelete={() => handleDelete(e.id)} /> : null}
                     </div>
                   ))}
@@ -299,22 +297,23 @@ export default function MasterCalendar() {
             <div className="day-columns">
               <div className="day-lane">
                 {dayEvents.map((e) => {
-                  const sh = parseHour(e.startTime || "08:00");
-                  const eh = Math.max(sh + 1, parseHour(e.endTime || ""));
+                  const allDay = e.startTime === ALL_DAY;
+                  const sh = allDay ? 0 : parseHour(e.startTime || "08:00");
+                  const eh = allDay ? 1 : Math.max(sh + 1, parseHour(e.endTime || ""));
                   const top = sh * 64 + 4;
                   const height = Math.max(56, (eh - sh) * 64 - 8);
                   return (
                     <div
                       key={e.id}
-                      className="event-block"
+                      className={`event-block${isNonJob(e) ? " event-nonjob" : ""}`}
                       style={{ top, height, position: "absolute" }}
                       onMouseEnter={() => setHoveredEventId(e.id)}
                       onMouseLeave={() => setHoveredEventId((cur) => cur === e.id ? "" : cur)}
                       onClick={() => openJobProfile(e)}
                     >
-                      <div><strong>{e.client || "Client"}</strong> — {e.eventName || "Event"}</div>
+                      <div><strong>{eventTitle(e)}</strong></div>
                       <div className="tiny">{e.venue || ""} {e.cityState ? `— ${e.cityState}` : ""}</div>
-                      <div className="tiny">{formatClock(e.startTime)} {e.endTime ? `to ${formatClock(e.endTime)}` : ""}</div>
+                      <div className="tiny">{timeText(e)}</div>
                       {hoveredEventId === e.id ? <HoverCard e={e} onOpen={() => openJobProfile(e)} onDelete={() => handleDelete(e.id)} /> : null}
                     </div>
                   );
@@ -323,6 +322,12 @@ export default function MasterCalendar() {
             </div>
           </div>
         </div>
+      )}
+
+      {draft && (
+        <EventForm draft={draft} onChange={setDraft} onSave={saveDraft} onClose={() => setDraft(null)}
+          saved={draft.id ? events.find((e) => e.id === draft.id) ?? null : null}
+          onDelete={() => draft.id && handleDelete(draft.id)} />
       )}
 
       {selectedEvent ? (
@@ -373,7 +378,7 @@ export default function MasterCalendar() {
             <div className="grid3" style={{ marginTop: 12 }}>
               <div className="list-card"><strong>Venue Address</strong><div className="muted">{selectedEvent.venueAddress || "-"}</div></div>
               <div className="list-card"><strong>City / State</strong><div className="muted">{selectedEvent.cityState || "-"}</div></div>
-              <div className="list-card"><strong>Time</strong><div className="muted">{selectedEvent.startDate} {selectedEvent.startTime ? `· ${formatClock(selectedEvent.startTime)}` : ""} {selectedEvent.endTime ? `to ${formatClock(selectedEvent.endTime)}` : ""}</div></div>
+              <div className="list-card"><strong>Time</strong><div className="muted">{whenText(selectedEvent)}</div></div>
             </div>
 
             <div style={{ marginTop: 16 }}>

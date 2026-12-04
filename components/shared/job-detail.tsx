@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { upsertJobRequest, deleteJobRequest, loadJobRequests, setJobPayrollExempt, setActiveJob, copyRateCardForJob } from "@/lib/store/app-store";
 import { createDraftFromJob, pickRateCardForJob, loadJobQuoteState } from "@/lib/store/quotes";
-import { googleCalendarLink } from "@/lib/store/calendar";
+import { googleCalendarLink } from "@/lib/calendar/export";
 import { timeOptions } from "@/lib/store/timekeeping";
 import { supabase } from "@/lib/supabase/client";
 import { US_STATES, JOB_REQUEST_STATUSES } from "@/lib/constants";

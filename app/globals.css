@@ -92,6 +92,7 @@ small,.muted{color:var(--muted)}
 .month-cell.outside{background:#fafafa}
 .cell-date{font-size:12px;color:var(--muted);margin-bottom:6px}
 .event-pill{padding:5px 8px;border-radius:10px;background:#eef4ff;border:1px solid #c6d8ff;color:#27456c;font-size:11px;margin-bottom:5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.event-nonjob{background:#edf5e8 !important;border-color:#bcd6ad !important;color:#34552a !important}
 .time-grid{display:grid;grid-template-columns:80px 1fr;border-top:1px solid var(--line)}
 .time-labels{border-right:1px solid var(--line);background:#faf5ec}
 .time-label{height:64px;padding:4px 8px;font-size:12px;color:var(--blue);border-bottom:1px solid #eee}

@@ -99,15 +99,3 @@ export function parseHour(input?: string | null): number {
   if (mer === "am" && h === 12) h = 0;
   return Math.max(0, Math.min(23, h));
 }
-
-export function googleCalendarLink(event: CalendarEvent) {
-  const title = encodeURIComponent(event.eventName || "Event");
-  const details = encodeURIComponent([event.notes || "", event.venue || "", event.cityState || ""].filter(Boolean).join("\n"));
-  const location = encodeURIComponent([event.venue || "", event.cityState || ""].filter(Boolean).join(", "));
-  const sh = parseHour(event.startTime);
-  const eh = Math.max(sh + 1, parseHour(event.endTime));
-  const start = event.startDate ? `${event.startDate.replaceAll("-", "")}T${String(sh).padStart(2,"0")}0000` : "";
-  const endDate = event.endDate || event.startDate || "";
-  const end = endDate ? `${endDate.replaceAll("-", "")}T${String(eh).padStart(2,"0")}0000` : "";
-  return `https://calendar.google.com/calendar/render?action=TEMPLATE&text=${title}&dates=${start}/${end}&details=${details}&location=${location}`;
-}

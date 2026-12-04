@@ -3175,11 +3175,11 @@ Connor expected website applicants on Onboarding; it only lists people on a job 
 
 Taken down by John after a talk with Connor. **Design only, nothing built.** Full notes and design questions: [`docs/connor-requests-2026-12-01.md`](connor-requests-2026-12-01.md).
 
-- **#124** — Timekeeping: filter / sort a day's crew by name or position (big days are hard for crew leads to scan).
-- **#125** — Timekeeping: one entry per person per day, with two lines for everyone. A second position, specialty or shift is a linked second row behind the scenes. **Designed 2026-12-04, not built.** Required before dev is promoted. Pay rules (5-hour minimum, daily overtime) are with Connor. Design: `docs/connor-requests-2026-12-01.md`.
+- **#124** — Timekeeping: filter / sort a day's crew by name or position (big days are hard for crew leads to scan). **Built 2026-12-04 on `feature/one-entry-per-day`.**
+- **#125** — Timekeeping: one entry per person per day, with two lines for everyone. A second position, specialty or shift is a linked second row behind the scenes. **Built 2026-12-04 on `feature/one-entry-per-day`** (migration `20261204a`, dev only). Required before dev is promoted. Pay rules (5-hour minimum, daily overtime) are with Connor. Design: `docs/connor-requests-2026-12-01.md`.
 - **#126** — Replace the coordinator spreadsheet import/export with the sheet coordinators actually use (one tab per day: venue/date/request/call-time block plus a Count/Role/First/Last/Phone/Confirmed… table). The sample is in John's Downloads (`AES_HOU_26112329.xlsx`, not in the repo because it has phone numbers).
 - **#127** — Crew rating (preferred checkbox or 1–5 stars) that crew leads enter and see, used to decide who to cut early. The main problem is getting the ratings entered: ask at end of shift.
-- **#128** — Timekeeping: drag a person to the top. Needs a stored sort order per day per job.
+- **#128** — Timekeeping: drag a person to the top. Needs a stored sort order per day per job. **Built 2026-12-04 on `feature/one-entry-per-day`.**
 - **#129** — JotForm webhook "missing address": **researched 2026-12-01.** The webhook drops full state names ("Texas") and ZIP+4, so the address is incomplete and doesn't go to Paychex. **Shipped v2.18.3 (12/02):** full state names and ZIP+4 accepted, incomplete addresses flagged on Onboarding. Still open: 139 older applicants have no street even though their application has one, and applications that match several records write nothing.
 - **#130** — Add Jr/Sr suffix and Date of Birth to the JotForm application, AOS and the Paychex mapping (helps with duplicates; Paychex needs them). DOB is PII, so decide who can see it.
-- **#131** — Master Calendar: fix "Add to Google", and add non-job events (meetings, payroll dates) that can also go to Google.
+- **#131** — Master Calendar: fix "Add to Google", and add non-job events (meetings, payroll dates) that can also go to Google. **Built 2026-12-04 on `feature/one-entry-per-day`:** non-job events, and one .ics download in place of a browser tab per event. No repeating events.
