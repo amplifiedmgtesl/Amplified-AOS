@@ -83,6 +83,35 @@ describe("planned vs actual checks", () => {
     expect(f?.detail).toContain("specialty, shift");
   });
 
+  // #125: a second position or shift is a second stored row, not a second person.
+  const twoLines = (a: object, b: object) => {
+    const main = row({ id: "m1", ...a });
+    return [main, row({ id: "l1", linkedToId: "m1", positionId: "p2", ...b })];
+  };
+  it("counts someone with two lines once, and an unworked second line is not missing time", () => {
+    const planned = run(ctx({ timesheetEntries: twoLines({}, {}) })).find((x) => x.id.startsWith("timesheet.no_actual_time"));
+    expect(planned?.title).toContain("1 person");
+    const oneWorked = ctx({ timesheetEntries: twoLines({ status: "submitted", timeIn1: "08:00", timeOut1: "12:00" }, {}) });
+    expect(ids(oneWorked)).not.toContain("timesheet.no_actual_time");
+    expect(run(oneWorked).find((x) => x.id === "timesheet.unapproved_past")?.title).toContain("1 timesheet entry");
+  });
+
+  it("finds a line 2 punch on the linked row, though the capture is under the main row", () => {
+    const captures = [{ timesheetEntryId: "m1", in1: false, out1: false, in2: true, out2: false }];
+    expect(ids(ctx({ captures, timesheetEntries: twoLines({}, { status: "submitted", timeIn2: "18:00" }) })))
+      .not.toContain("timesheet.capture_without_time");
+    expect(ids(ctx({ captures, timesheetEntries: twoLines({}, {}) }))).toContain("timesheet.capture_without_time");
+  });
+
+  it("warns when both halves of a split day were worked on a Day Rate day", () => {
+    const days = [{ id: "d1", eventDate: "2026-09-12", startTime: "08:00", rateMode: "day" }] as any;
+    const worked = twoLines({ status: "submitted", totalHours: 5 }, { status: "submitted", totalHours: 4 });
+    expect(ids(ctx({ days, timesheetEntries: worked }))).toContain("timesheet.day_rate_twice");
+    expect(ids(ctx({ timesheetEntries: worked }))).not.toContain("timesheet.day_rate_twice");
+    expect(ids(ctx({ days, timesheetEntries: twoLines({ status: "submitted", totalHours: 5 }, { totalHours: 0 }) })))
+      .not.toContain("timesheet.day_rate_twice");
+  });
+
   it("warns when the timesheet has crew but Assigned Crew is empty", () => {
     expect(ids(ctx({ timesheetEntries: [row({})] }))).toContain("crew.no_assigned_crew");
   });

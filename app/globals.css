@@ -241,16 +241,49 @@ small,.muted{color:var(--muted)}
   .timesheet-grid tbody.is-collapsed-day{display:table-row-group !important}
 }
 
-/* Signature boxes are part of the times row — empty cells where the
-   crew signs by hand on the printed sheet. On screen they're a thin
-   placeholder so the table layout matches what prints. */
-.timesheet-grid .sig-box{
-  background:#fafafa;
-  min-width:60px;
+/* #125: every person has two lines. Sign IN is for the printed sheet only. */
+@media screen{
+  .timesheet-grid .sig-box,.timesheet-grid .sig-box-th,.timesheet-grid col.c-sign{display:none}
 }
-/* #89: no colour override on screen — #666 on the dark header row made both
-   Sign IN labels unreadable. Print keeps its own grey styling below. */
-/* Round-3 re-test #13: Sign IN headers use the normal header style (no italic/grey override). */
+.timesheet-grid .line-row > td{padding-top:4px;padding-bottom:4px}
+.timesheet-grid .line-row-end > td{padding-bottom:5px}
+/* The name, totals and Status cells span both lines, so they end the block. */
+.timesheet-grid .line-row > td[rowspan="2"]{border-bottom:3px solid var(--gold-dark)}
+.timesheet-grid td.c-line{color:var(--muted);font-size:11px;text-align:center;padding-left:2px;padding-right:2px}
+.timesheet-grid .meal-select{min-width:58px !important;width:58px}
+.timesheet-grid .name-cell{min-width:190px}
+.timesheet-grid .name-row{display:flex;gap:6px;align-items:flex-start}
+.timesheet-grid .name-tools{display:flex;flex-direction:column;align-items:center;gap:4px;padding-top:4px}
+.timesheet-grid .name-actions{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-top:3px}
+.timesheet-grid .time-cell{display:inline-flex;align-items:center;gap:2px;white-space:nowrap}
+.timesheet-grid .time-cell sup{font-size:9px;font-weight:700;color:#9a3412}
+.timesheet-grid .time-blocked{opacity:.45}
+.timesheet-grid .line-locked > td{opacity:.88}
+.timesheet-grid .line-highlight > tr > td{background:#fff3b0 !important}
+.timesheet-grid .cell-pick{
+  display:block;width:100%;min-width:92px;max-width:190px;padding:4px 7px;
+  border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink);
+  font-size:12px;font-weight:400;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.timesheet-grid .cell-pick:disabled{cursor:default;background:transparent}
+.timesheet-grid .cell-pick.is-following{color:#9a9184;background:transparent;border-style:dashed}
+.timesheet-grid .cell-pick.is-missing{background:#fff4d6;border-color:#e0c070;color:var(--ink)}
+.timesheet-grid .icon-btn,.timesheet-grid .drag-handle{
+  padding:0 4px;border:1px solid transparent;border-radius:6px;background:transparent;
+  color:var(--muted);font-size:13px;line-height:18px;font-weight:400;
+}
+.timesheet-grid .icon-btn:hover:not(:disabled),.timesheet-grid .drag-handle:hover:not(:disabled){background:#fff;border-color:var(--line)}
+.timesheet-grid .icon-btn:disabled,.timesheet-grid .drag-handle:disabled{opacity:.3;cursor:default}
+.timesheet-grid .drag-handle{cursor:grab;font-size:17px;touch-action:none}
+.timesheet-grid tbody.is-dragging{opacity:.45}
+.timesheet-grid tbody.is-dragging .drag-handle{cursor:grabbing}
+.timesheet-grid tbody.drop-before > tr:first-child > td{box-shadow:inset 0 3px 0 var(--blue)}
+.timesheet-grid tbody.drop-after > tr:last-child > td,
+.timesheet-grid tbody.drop-after > tr:first-child > td[rowspan="2"]{box-shadow:inset 0 -3px 0 var(--blue)}
+.timesheet-grid .status-cell{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:150px}
+.timesheet-grid .status-cell .badge{font-size:11px;padding:2px 8px}
+.timesheet-grid .status-cell button{font-size:11px;padding:2px 8px}
+.timesheet-grid .status-cell .exempt{display:flex;align-items:center;gap:4px;font-size:11px;color:#666;white-space:nowrap;cursor:pointer}
 
 /* Timesheet PDF header: small logo on the left, prominent event name to its right.
    Flexbox (not grid) so a narrow viewport can't collapse it into a stack. */
@@ -346,6 +379,25 @@ small,.muted{color:var(--muted)}
      Column widths come from <colgroup> (rendered in the JSX). */
   .timesheet-grid{table-layout:fixed !important;width:100% !important}
   .timesheet-grid col.col-hidden{width:0 !important}
+  .timesheet-grid col.c-name{width:22%}
+  .timesheet-grid col.c-line{width:3%}
+  .timesheet-grid col.c-pos{width:14%}
+  .timesheet-grid col.c-spec{width:14%}
+  .timesheet-grid col.c-sign{width:20%}
+  .timesheet-grid col.c-in{width:10%}
+  .timesheet-grid col.c-out{width:10%}
+  .timesheet-grid col.c-meal{width:7%}
+  .timesheet-grid .has-shifts col.c-name{width:18%}
+  .timesheet-grid .has-shifts col.c-pos{width:12%}
+  .timesheet-grid .has-shifts col.c-spec{width:11%}
+  .timesheet-grid .has-shifts col.c-shift{width:11%}
+  .timesheet-grid .has-shifts col.c-sign{width:19%}
+  .timesheet-grid .has-shifts col.c-in{width:9%}
+  /* Names and roles wrap rather than running into the next column. */
+  .timesheet-grid .line-row > td{white-space:normal;overflow-wrap:anywhere}
+  .timesheet-grid .print-name{font-weight:700 !important;white-space:normal !important}
+  .timesheet-grid .print-date{display:block !important;font-size:9px !important}
+  .timesheet-grid .line-row > td[rowspan="2"]{border-bottom:2px solid #333 !important}
   /* Signature box: bordered (no underline), white, tall enough for a pen sig. */
   .timesheet-grid .sig-box{
     border:1px solid #888 !important;

@@ -3,7 +3,7 @@
 // Time Clock kiosk (Phase 1).
 //
 // Flow: crew leader picks a Job + day → the day's pre-seeded timesheet rows are
-// listed (one per employee/position/shift) → a worker taps their row → a
+// listed (one per person, #125) → a worker taps their row → a
 // four-slot action panel (Time In/Out for block 1 & 2). Sign-in captures
 // a signature; sign-out is one tap. Each punch writes the SAME
 // timesheet_entries.time_in1..out2 field the crew leader edits (via the normal
@@ -46,9 +46,9 @@ import {
   loadJobRequests,
   loadSpecialties,
   loadTimesheetForJobLive,
-  saveTimesheetEntry,
+  saveTimesheetEntries,
 } from "@/lib/store/app-store";
-import { computeTimeEntry, promoteWorkedStatus } from "@/lib/store/timekeeping";
+import { dayTimes, editTimes, entriesOf, lineTwoEntry, mergePlannedSlots, pairEntries, replaceDay, type PersonDay } from "@/lib/timekeeping/person-day";
 import type { JobRequest, JobRequestDay, TimeEntry, Timesheet } from "@/lib/store/types";
 import { SignaturePad, type SignaturePadHandle } from "@/components/shared/signature-pad";
 import { deviceLocalDate, deviceTimeZone, roundInstantToTimeString } from "@/lib/timeclock/time";
@@ -67,8 +67,8 @@ type SlotState = "available" | "done" | "disabled";
 
 const filled = (s?: string | null) => !!(s && String(s).trim());
 
-/** Derive the four-slot button states from the row's pay-facing times. */
-function slotStates(e: TimeEntry): Record<Slot, SlotState> {
+/** Derive the four-slot button states from the day's pay-facing times. */
+function slotStates(e: { timeIn1: string; timeOut1: string; timeIn2: string; timeOut2: string }): Record<Slot, SlotState> {
   const in1 = filled(e.timeIn1);
   const out1 = filled(e.timeOut1);
   const in2 = filled(e.timeIn2);
@@ -105,6 +105,7 @@ const SLOT_LABEL: Record<Slot, string> = {
   out2: "Time Out 2",
 };
 const SLOT_BLOCK: Record<Slot, 1 | 2> = { in1: 1, out1: 1, in2: 2, out2: 2 };
+const SLOT_FIELD = { in1: "timeIn1", out1: "timeOut1", in2: "timeIn2", out2: "timeOut2" } as const;
 
 /** Key a timesheet row to its crew assignment — same grain the grid uses. */
 function slotKey(employeeKey: string | null | undefined, workDate: string | null | undefined, shiftId: string | null | undefined): string {
@@ -273,12 +274,12 @@ export default function TimeClockPage() {
   }
 
   const days = distinctDays(timesheet);
-  const rows = useMemo(() => {
+  const people = useMemo(() => {
     if (!timesheet) return [];
     return sortForPrint(
-      timesheet.rows.filter((r) => (r.workDate || "no-date") === day),
+      pairEntries(timesheet.rows).filter((d) => (d.main.workDate || "no-date") === day),
       sort,
-      (r) => ({
+      ({ main: r }) => ({
         firstName: r.firstName ?? "",
         lastName: r.lastName ?? "",
         position: r.position ?? "",
@@ -287,7 +288,11 @@ export default function TimeClockPage() {
     );
   }, [timesheet, day, sort, specialtyName]);
 
-  const selectedRow = rows.find((r) => r.id === selectedRowId) || null;
+  // Everything on screen is keyed by the person's main row, including the
+  // captures: a signature stays with the person whichever line it was for, and
+  // survives line 2 being split off or folded back in.
+  const selected = people.find((d) => d.main.id === selectedRowId) || null;
+  const selectedRow = selected?.main ?? null;
 
   // Anyone signed in on a DIFFERENT work day and not yet signed out. The
   // window-aware default above should make this rare, but a shift that runs
@@ -297,12 +302,12 @@ export default function TimeClockPage() {
   const openOnOtherDays = useMemo(() => {
     if (!timesheet) return [];
     const out: { day: string; name: string }[] = [];
-    for (const r of timesheet.rows) {
-      const d = r.workDate || "no-date";
+    for (const p of pairEntries(timesheet.rows)) {
+      const d = p.main.workDate || "no-date";
       if (d === day) continue;
-      const st = slotStates(r);
+      const st = slotStates(dayTimes(p));
       if (st.out1 === "available" || st.out2 === "available") {
-        out.push({ day: d, name: rowName(r) });
+        out.push({ day: d, name: rowName(p.main) });
       }
     }
     return out.sort((a, b) => a.day.localeCompare(b.day) || a.name.localeCompare(b.name));
@@ -312,9 +317,9 @@ export default function TimeClockPage() {
   const slotFor = useCallback((r: TimeEntry): JobCrewSlot | null =>
     crewSlots.get(slotKey(r.employeeKey, r.workDate, r.shiftId)) ?? null, [crewSlots]);
 
-  /** Planned window text per block for a row: ["8:00 AM – 1:00 PM", ""]. */
-  const plannedFor = useCallback((r: TimeEntry): [string, string] => {
-    const s = slotFor(r);
+  /** Planned window text per block: ["8:00 AM – 1:00 PM", ""]. */
+  const plannedFor = useCallback((d: PersonDay): [string, string] => {
+    const s = mergePlannedSlots(slotFor(d.main), slotFor(lineTwoEntry(d)));
     if (!s) return ["", ""];
     // Same resolver as the printed documents, kept by block (#77: "(+1)").
     const [b1, b2] = plannedBlocks(
@@ -336,6 +341,9 @@ export default function TimeClockPage() {
     if (shiftCount >= 2 && !r.shiftId) gaps.push("shift");
     return gaps;
   }, [shiftCount]);
+
+  const roleText = useCallback((r: TimeEntry) =>
+    [r.position, r.specialtyId ? specialtyName.get(r.specialtyId) : ""].filter(Boolean).join(" · "), [specialtyName]);
 
   // Exit closes the kiosk tab when AOS opened it (Timekeeping / crew-leader
   // menu), returning to the AOS tab underneath. A typed URL or a home-screen
@@ -403,20 +411,21 @@ export default function TimeClockPage() {
       const fresh = await loadTimesheetForJobLive(jobId);
       if (!fresh) { flash("Could not load the timesheet — try again."); return; }
 
-      const patch: Partial<TimeEntry> =
-        slot === "in1" ? { timeIn1: timeStr }
-        : slot === "out1" ? { timeOut1: timeStr }
-        : slot === "in2" ? { timeIn2: timeStr }
-        : { timeOut2: timeStr };
+      const before = pairEntries(fresh.rows).find((d) => d.main.id === entry.id);
+      if (!before) { flash("Punch NOT recorded — this entry was changed. Go back to the list and try again."); return; }
 
-      // promoteWorkedStatus: a punch turns a 'planned' row into a real
-      // 'submitted' one — it now has time on it and belongs in review (#54).
-      const nextRows = fresh.rows.map((r) =>
-        (r.id === entry.id ? promoteWorkedStatus(computeTimeEntry({ ...r, ...patch })) : r));
-      const nextTs: Timesheet = { ...fresh, rows: nextRows };
-      // #101: write ONLY this row, and wait for it. The worker is about to be
-      // told the punch is recorded — it has to actually be recorded first.
-      const saveError = await saveTimesheetEntry(nextTs, entry.id);
+      // editTimes puts the time on whichever row holds that line, and turns a
+      // 'planned' row into a real 'submitted' one (#54).
+      const after = editTimes(before, { [SLOT_FIELD[slot]]: timeStr });
+      const nextTs: Timesheet = { ...fresh, rows: replaceDay(fresh.rows, entry.id, after) };
+      // #101: write ONLY what this punch changed, and wait for it. The worker is
+      // about to be told the punch is recorded — it has to be recorded first.
+      const punchedId = (SLOT_BLOCK[slot] === 1 ? after.main : lineTwoEntry(after)).id;
+      const statusBefore = new Map(entriesOf(before).map((r) => [r.id, r.status]));
+      const toSave = entriesOf(after)
+        .filter((r) => r.id === punchedId || r.status !== statusBefore.get(r.id))
+        .map((r) => r.id);
+      const saveError = await saveTimesheetEntries(nextTs, toSave);
       if (saveError) {
         flash(`Punch NOT recorded — ${saveError}. See your crew leader.`);
         return;
@@ -451,11 +460,12 @@ export default function TimeClockPage() {
   const card: React.CSSProperties = { background: "#1e293b", border: "1px solid #334155", borderRadius: 12, color: "#e2e8f0" };
   const label: React.CSSProperties = { color: "#94a3b8", fontSize: 13, fontWeight: 600, textTransform: "uppercase", letterSpacing: 0.5 };
 
-  const selectedPlanned = selectedRow ? plannedFor(selectedRow) : ["", ""] as [string, string];
-  // #106: same rule as the grid — no punching at all on a row with no role,
-  // even one already signed in (complete lock, John 2026-09-14).
-  const selectedGaps = selectedRow ? roleGaps(selectedRow) : [];
-  const selectedBlocked = !!selectedRow && selectedGaps.length > 0;
+  const selectedPlanned = selected ? plannedFor(selected) : ["", ""] as [string, string];
+  // #106: same rule as the grid — no punching a line with no role, even one
+  // already signed in (complete lock, John 2026-09-14).
+  const blockGaps = selected ? [roleGaps(selected.main), roleGaps(lineTwoEntry(selected))] : [[], []];
+  const selectedGaps = Array.from(new Set(blockGaps.flat()));
+  const selectedTimes = selected ? dayTimes(selected) : null;
   const selectedSlot = selectedRow ? slotFor(selectedRow) : null;
 
   return (
@@ -563,13 +573,14 @@ export default function TimeClockPage() {
       {/* Roster (hidden while a row is selected) */}
       {timesheet && !selectedRow && (
         <div style={{ display: "grid", gap: 10 }}>
-          {rows.length === 0 && <p style={{ color: "#94a3b8" }}>No crew on this day.</p>}
-          {rows.map((r) => {
-            const st = slotStates(r);
+          {people.length === 0 && <p style={{ color: "#94a3b8" }}>No crew on this day.</p>}
+          {people.map((d) => {
+            const r = d.main;
+            const st = slotStates(dayTimes(d));
             const doneCount = (["in1", "out1", "in2", "out2"] as Slot[]).filter((s) => st[s] === "done").length;
-            const spec = r.specialtyId ? specialtyName.get(r.specialtyId) : "";
-            const s = slotFor(r);
-            const [p1, p2] = plannedFor(r);
+            const shifts = Array.from(new Set(entriesOf(d).map((x) => slotFor(x)?.shiftLabel).filter(Boolean)));
+            const roles = Array.from(new Set(entriesOf(d).map(roleText).filter(Boolean)));
+            const [p1, p2] = plannedFor(d);
             return (
               <button
                 key={r.id}
@@ -580,13 +591,13 @@ export default function TimeClockPage() {
                   <span style={{ fontSize: 18, fontWeight: 700, color: "#f1f5f9" }}>{rowName(r)}</span>
                   {/* #50/#53: the job's NAMED shift (Load In, Show) — crew on
                       one day routinely span more than one. */}
-                  {s?.shiftLabel && (
-                    <span style={{ marginLeft: 8, background: "#334155", color: "#cbd5e1", borderRadius: 999, padding: "2px 10px", fontSize: 12, fontWeight: 700 }}>
-                      {s.shiftLabel}
+                  {shifts.map((label) => (
+                    <span key={label} style={{ marginLeft: 8, background: "#334155", color: "#cbd5e1", borderRadius: 999, padding: "2px 10px", fontSize: 12, fontWeight: 700 }}>
+                      {label}
                     </span>
-                  )}
+                  ))}
                   <span style={{ display: "block", color: "#94a3b8", fontSize: 13, marginTop: 2 }}>
-                    {[r.position, spec].filter(Boolean).join(" · ") || "—"}
+                    {roles.join("  /  ") || "—"}
                   </span>
                   <span style={{ display: "block", color: "#64748b", fontSize: 12, marginTop: 2 }}>
                     {p1 || p2
@@ -615,19 +626,19 @@ export default function TimeClockPage() {
           <button onClick={() => setSelectedRowId(null)} style={{ background: "transparent", border: "none", color: "#94a3b8", cursor: "pointer", fontSize: 14, marginBottom: 12 }}>← Back to list</button>
           <h2 style={{ color: "#f1f5f9", fontSize: 22, margin: "0 0 2px" }}>
             {rowName(selectedRow)}
-            {selectedSlot?.shiftLabel && (
+            {!selected?.linked && selectedSlot?.shiftLabel && (
               <span style={{ marginLeft: 10, background: "#334155", color: "#cbd5e1", borderRadius: 999, padding: "3px 12px", fontSize: 13, fontWeight: 700, verticalAlign: "middle" }}>
                 {selectedSlot.shiftLabel}
               </span>
             )}
           </h2>
           <p style={{ color: "#94a3b8", margin: "0 0 4px", fontSize: 14 }}>
-            {[selectedRow.position, selectedRow.specialtyId ? specialtyName.get(selectedRow.specialtyId) : ""].filter(Boolean).join(" · ")}
+            {!selected?.linked && roleText(selectedRow)}
           </p>
           {/* #96: the date + full schedule line that sat here repeated the header
               and the block labels. #106: a row with no role can't be punched —
               the one message that does belong on screen. */}
-          {selectedBlocked ? (
+          {selectedGaps.length > 0 ? (
             <div style={{ margin: "10px 0 18px", padding: "12px 14px", borderRadius: 10, background: "#3b2410", border: "1px solid #b45309", color: "#fde68a", fontSize: 16, fontWeight: 700 }}>
               No {selectedGaps.join(" / ")} set — see your crew leader.
             </div>
@@ -644,20 +655,28 @@ export default function TimeClockPage() {
             {([1, 2] as const).map((block) => {
               const blockSlots = (["in1", "out1", "in2", "out2"] as Slot[]).filter((s) => SLOT_BLOCK[s] === block);
               const planned = selectedPlanned[block - 1];
+              const r = selected && (block === 1 ? selected.main : lineTwoEntry(selected));
+              const blocked = blockGaps[block - 1].length > 0;
               return (
                 <div key={block}>
                   <div style={{ display: "flex", alignItems: "baseline", gap: 10, marginBottom: 8, flexWrap: "wrap" }}>
                     <span style={{ ...label, fontSize: 14 }}>Block {block}</span>
+                    {/* Two positions or shifts in a day: say which is which. */}
+                    {selected?.linked && r && (
+                      <strong style={{ color: "#f1f5f9", fontSize: 15 }}>
+                        {[slotFor(r)?.shiftLabel, roleText(r)].filter(Boolean).join(" · ")}
+                      </strong>
+                    )}
                     <span style={{ color: planned ? "#cbd5e1" : "#64748b", fontSize: 13 }}>
                       {planned ? `Scheduled ${planned}` : "No scheduled time for this block"}
                     </span>
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                     {blockSlots.map((slot) => {
-                      const st = slotStates(selectedRow)[slot];
-                      const timeVal = selectedRow[slot === "in1" ? "timeIn1" : slot === "out1" ? "timeOut1" : slot === "in2" ? "timeIn2" : "timeOut2"];
+                      const st = slotStates(selectedTimes!)[slot];
+                      const timeVal = selectedTimes![SLOT_FIELD[slot]];
                       const isIn = slot === "in1" || slot === "in2";
-                      const disabled = st !== "available" || busy || selectedBlocked;
+                      const disabled = st !== "available" || busy || blocked;
                       const bg = st === "done" ? "#14532d" : st === "available" ? (isIn ? "#2563eb" : "#b45309") : "#1e293b";
                       const border = st === "available" ? "none" : "1px solid #334155";
                       return (

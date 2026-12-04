@@ -52,6 +52,7 @@ async function loadTimesheetEntriesForJob(jobId: string): Promise<TimeEntry[]> {
     billDtAfter: r.bill_dt_after,
     billTotal: Number(r.bill_total ?? 0),
     employeeKey: r.employee_key ?? null,
+    linkedToId: r.linked_to_id ?? null,
     userId: r.user_id ?? null,
     status: r.status ?? null,
     sortOrder: r.sort_order ?? 0,

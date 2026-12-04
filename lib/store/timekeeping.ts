@@ -253,6 +253,8 @@ export function summarizeTimesheet(
     totalHours: number; billTotal: number;
   };
   const map = new Map<string, Agg>();
+  // #125: one person-day can be two linked rows; count the person once.
+  const counted = new Set<string>();
   const rows = filter ? timesheet.rows.filter(filter) : timesheet.rows;
   rows.forEach((r) => {
     // Prefer (positionId, specialtyId) as the canonical key. Fall back to
@@ -271,7 +273,8 @@ export function summarizeTimesheet(
       });
     }
     const agg = map.get(key)!;
-    agg.workers += 1;
+    const person = `${key}|${r.linkedToId || r.id}`;
+    if (!counted.has(person)) { counted.add(person); agg.workers += 1; }
     agg.stdHours += r.stdHours;
     agg.otHours += r.otHours;
     agg.dtHours += r.dtHours;

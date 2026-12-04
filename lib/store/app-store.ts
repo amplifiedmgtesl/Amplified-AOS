@@ -79,7 +79,12 @@ export function loadJobSheets(): JobSheet[] { return db.getJobSheets(); }
 export function loadTimesheets(): Timesheet[] { return db.getTimesheets(); }
 export function saveTimesheets(rows: Timesheet[]) { db.setTimesheets(rows); }
 export function upsertTimesheet(row: Timesheet) { db.upsertTimesheet(row); }
-export async function saveTimesheetEntry(t: Timesheet, entryId: string) { return db.saveTimesheetEntry(t, entryId); }
+export async function saveTimesheetEntries(t: Timesheet, entryIds: string[]) { return db.saveTimesheetEntries(t, entryIds); }
+export function saveStaffRowOrder(rows: { id: string; sortOrder: number }[]) { return db.saveStaffRowOrder(rows); }
+/** The specialty a blank one is saved as (#125 compares lines as stored). */
+export function storedSpecialtyId(positionId: string | null | undefined, specialtyId: string | null | undefined): string | null {
+  return specialtyId || db.defaultSpecialtyIdForPosition(positionId ?? null);
+}
 
 export async function getAllStaffReviewEntries() { return db.getAllStaffReviewEntries(); }
 export async function approveStaffEntry(entryId: string, timesheetId: string) { return db.approveStaffEntry(entryId, timesheetId); }

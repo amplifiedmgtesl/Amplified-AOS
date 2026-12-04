@@ -126,6 +126,10 @@ export type TimeEntry = {
   billTotal: number;
   employeeKey?: string | null; // links to employees table
   userId?: string | null;      // set for staff-submitted entries
+  /** #125: set on a line-2 row only — the id of the person's main row for the
+   *  day. The main row holds Time In/Out 1, the linked row holds Time In/Out 2.
+   *  Pair rows with lib/timekeeping/person-day.ts, never by hand. */
+  linkedToId?: string | null;
   /** Lifecycle. null = legacy admin-created.
    *  planned   — seeded from a crew assignment; NOBODY HAS WORKED IT YET.
    *              Actual times are blank by design (Planned-vs-Actual §5.3).

@@ -482,7 +482,8 @@ export function upsertTimesheet(row: Timesheet) {
 }
 
 /**
- * Save ONE timesheet entry and wait for the result (#101, kiosk punches).
+ * Save ONE person's entry — its one or two rows (#125) — and wait for the
+ * result (#101, kiosk punches).
  *
  * upsertTimesheet re-upserts every row on the sheet in the background, so a
  * single punch rewrote the whole timesheet and a failure was only an alert.
@@ -493,14 +494,17 @@ export function upsertTimesheet(row: Timesheet) {
  * skipped those, so a kiosk punch on one used to report success while writing
  * nothing (#44). Returns an error message, or null on success.
  */
-export async function saveTimesheetEntry(t: Timesheet, entryId: string): Promise<string | null> {
-  const idx = t.rows.findIndex((r) => r.id === entryId);
-  if (idx < 0) return "entry not found on this timesheet";
-  const entry = t.rows[idx];
-  if (entry.userId) return "this entry is managed in the staff app";
-  const { error } = await supabase
-    .from("timesheet_entries")
-    .upsert([timesheetEntryToRow(entry, t.id, t.jobId ?? null, entry.sortOrder ?? idx)], { onConflict: "id" });
+export async function saveTimesheetEntries(t: Timesheet, entryIds: string[]): Promise<string | null> {
+  const payload: ReturnType<typeof timesheetEntryToRow>[] = [];
+  for (const id of entryIds) {
+    const idx = t.rows.findIndex((r) => r.id === id);
+    if (idx < 0) return "entry not found on this timesheet";
+    const entry = t.rows[idx];
+    if (entry.userId) return "this entry is managed in the staff app";
+    payload.push(timesheetEntryToRow(entry, t.id, t.jobId ?? null, entry.sortOrder ?? idx));
+  }
+  if (payload.length === 0) return "entry not found on this timesheet";
+  const { error } = await supabase.from("timesheet_entries").upsert(payload, { onConflict: "id" });
   if (error) return error.message;
   _cache.timesheets = [..._cache.timesheets.filter((r) => r.id !== t.id), t];
   return null;
@@ -526,6 +530,8 @@ export async function rejectStaffEntry(entryId: string): Promise<void> {
 
 export interface StaffEntryReviewRow {
   id: string;
+  /** #125: set on a line-2 row — pair with lib/timekeeping/person-day.ts. */
+  linkedToId: string | null;
   workDate: string | null;
   position: string;
   firstName: string;
@@ -590,7 +596,7 @@ export async function getAllStaffReviewEntries(): Promise<StaffEntryReviewRow[]>
     const { data: page, error } = await supabase
       .from("timesheet_entries")
       .select(`
-        id, work_date, position, position_id, specialty_id, shift_id, first_name, last_name, email, employee_key, user_id,
+        id, work_date, position, position_id, specialty_id, shift_id, first_name, last_name, email, employee_key, user_id, linked_to_id,
         job_sheet_id, job_id, invoice_line_id, timesheet_id, time_in1, time_out1, time_in2, time_out2,
         meal_break_1_minutes, meal_break_2_minutes,
         std_hours, ot_hours, dt_hours, total_hours, bill_total,
@@ -635,6 +641,7 @@ export async function getAllStaffReviewEntries(): Promise<StaffEntryReviewRow[]>
     lastName: r.last_name ?? "",
     email: r.email ?? "",
     employeeKey: r.employee_key ?? null,
+    linkedToId: r.linked_to_id ?? null,
     userId: r.user_id ?? null,
     jobSheetId: r.job_sheet_id ?? null,
     jobId: r.job_id ?? null,
@@ -810,12 +817,19 @@ export type DeleteEntriesResult = {
 // only blocks invoice-bound DELETEs, and its column list has drifted out of sync
 // with the schema). We never delete a row that is approved, invoice-bound, or in
 // a payroll run; those are returned in `skipped` so the UI can report + reload.
-export async function deleteTimesheetEntries(ids: string[]): Promise<DeleteEntriesResult> {
+//
+// #125: a person's two rows go together. Pass both ids; if either is refused,
+// neither is deleted.
+export function deleteTimesheetEntries(ids: string[]): Promise<DeleteEntriesResult> {
+  return enqueueTimesheetWrite(() => deleteTimesheetEntriesNow(ids));
+}
+
+async function deleteTimesheetEntriesNow(ids: string[]): Promise<DeleteEntriesResult> {
   if (ids.length === 0) return { deleted: [], skipped: [], error: null };
 
   const { data: rows, error: readErr } = await supabase
     .from("timesheet_entries")
-    .select("id, status, invoice_line_id")
+    .select("id, status, invoice_line_id, linked_to_id")
     .in("id", ids);
   if (readErr) { console.error("[db] deleteTimesheetEntries lock read:", readErr); return { deleted: [], skipped: [], error: readErr }; }
 
@@ -833,6 +847,13 @@ export async function deleteTimesheetEntries(ids: string[]): Promise<DeleteEntri
     else if (r.invoice_line_id)        skipped.push({ id: r.id, reason: "invoice-bound" });
     else if (payrollLocked.has(r.id))  skipped.push({ id: r.id, reason: "payroll-locked" });
     else deletable.push(r.id);
+  }
+  // A refused row holds back the other half of the same person's day.
+  const groupOf = new Map(((rows ?? []) as any[]).map((r) => [r.id as string, (r.linked_to_id ?? r.id) as string]));
+  const refusedGroups = new Map(skipped.map((x) => [groupOf.get(x.id), x.reason] as const));
+  for (let i = deletable.length - 1; i >= 0; i--) {
+    const reason = refusedGroups.get(groupOf.get(deletable[i]));
+    if (reason) { skipped.push({ id: deletable[i], reason }); deletable.splice(i, 1); }
   }
   if (deletable.length === 0) return { deleted: [], skipped, error: null };
 
@@ -921,6 +942,53 @@ export async function setEntryPayrollExempt(
   return null;
 }
 
+// ─── Timesheet write queue ────────────────────────────────────────────────────
+// Every grid save rewrites the whole sheet, and saves used to run at the same
+// time. With #125 that could double someone's hours: change line 2's shift and
+// straight back, and the older save could land AFTER the delete and bring the
+// second row back with its times. So saves and deletes run one at a time, in
+// the order they were made. A save still waiting is replaced by a newer one for
+// the same sheet, so fast typing doesn't build up a backlog.
+type QueuedWrite = { sheetId: string | null; run: () => Promise<void> };
+const timesheetWrites: QueuedWrite[] = [];
+let timesheetWriteRunning = false;
+
+function warnUnsaved(e: BeforeUnloadEvent) { e.preventDefault(); e.returnValue = ""; }
+
+async function runTimesheetWrites() {
+  if (timesheetWriteRunning) return;
+  timesheetWriteRunning = true;
+  if (typeof window !== "undefined") window.addEventListener("beforeunload", warnUnsaved);
+  try {
+    for (let next = timesheetWrites.shift(); next; next = timesheetWrites.shift()) {
+      try { await next.run(); } catch (e) { console.error("[db] timesheet write failed:", e); }
+    }
+  } finally {
+    timesheetWriteRunning = false;
+    if (typeof window !== "undefined") window.removeEventListener("beforeunload", warnUnsaved);
+  }
+}
+
+/** Run after every save already waiting; resolves with the result. */
+function enqueueTimesheetWrite<T>(fn: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    timesheetWrites.push({ sheetId: null, run: () => fn().then(resolve, reject) });
+    void runTimesheetWrites();
+  });
+}
+
+/** Save the order of staff-app rows, which the sheet save deliberately skips
+ *  (#128). Only the order is written. */
+export function saveStaffRowOrder(rows: { id: string; sortOrder: number }[]): Promise<void> {
+  if (rows.length === 0) return Promise.resolve();
+  return enqueueTimesheetWrite(async () => {
+    for (const r of rows) {
+      const { error } = await supabase.from("timesheet_entries").update({ sort_order: r.sortOrder }).eq("id", r.id);
+      if (error) console.error("[db] saveStaffRowOrder:", error);
+    }
+  });
+}
+
 function syncTimesheet(t: Timesheet) {
   // Upsert header (no rows column). job_sheet_id is no longer written —
   // legacy timesheets keep their stored value (upsert only touches the
@@ -939,28 +1007,28 @@ function syncTimesheet(t: Timesheet) {
 
   // Sync only AOS-managed entries (user_id IS NULL).
   // Staff-submitted entries (user_id set) are managed by their own approval flow.
-  //
-  // Strategy: UPSERT current rows, then delete any stale rows that were removed.
-  const aosManagedRows = t.rows.filter((r) => !r.userId);
+  // The row's place in the WHOLE list is its saved order, so staff rows in
+  // between keep their place too.
+  const entryRows = t.rows
+    .map((r, idx) => (r.userId ? null : timesheetEntryToRow(r, t.id, t.jobId ?? null, idx)))
+    .filter((r): r is NonNullable<typeof r> => r !== null);
+  if (entryRows.length === 0) return;
 
-  if (aosManagedRows.length > 0) {
-    const entryRows = aosManagedRows.map(
-      (r, idx) => timesheetEntryToRow(r, t.id, t.jobId ?? null, idx)
-    );
-    supabase
-      .from("timesheet_entries")
-      .upsert(entryRows, { onConflict: "id" })
-      .then(({ error }) => {
-        if (error) {
-          console.error("[db] syncTimesheet upsert entries error:", error);
-          notifyTimesheetSaveError(error);
-        } else {
-          // A clean save re-arms the warning so a NEW failure later
-          // in the session still alerts.
-          timesheetSaveErrorWarned = false;
-        }
-      });
-  }
+  const run = async () => {
+    const { error } = await supabase.from("timesheet_entries").upsert(entryRows, { onConflict: "id" });
+    if (error) {
+      console.error("[db] syncTimesheet upsert entries error:", error);
+      notifyTimesheetSaveError(error);
+    } else {
+      // A clean save re-arms the warning so a NEW failure later
+      // in the session still alerts.
+      timesheetSaveErrorWarned = false;
+    }
+  };
+  const last = timesheetWrites[timesheetWrites.length - 1];
+  if (last && last.sheetId === t.id) last.run = run;
+  else timesheetWrites.push({ sheetId: t.id, run });
+  void runTimesheetWrites();
 }
 
 // One alert per failure streak — the entries upsert re-fires on every edit,
@@ -973,6 +1041,16 @@ function notifyTimesheetSaveError(error: unknown) {
   if (typeof window === "undefined" || timesheetSaveErrorWarned) return;
   timesheetSaveErrorWarned = true;
   const code = (error as any)?.code ? ` (code ${(error as any).code})` : "";
+  // #125: the database refused the shape of the sheet — normally because someone
+  // else changed the same people on another screen. Retrying won't help.
+  if ((error as any)?.code === "23505" || (error as any)?.code === "23514") {
+    alert(
+      "⚠ Timesheet NOT saved" + code + ".\n\n"
+      + "Someone else changed this timesheet while you had it open. Reload the page, "
+      + "then make your last change again."
+    );
+    return;
+  }
   alert(
     "⚠ Timesheet entries FAILED to save to the database" + code + ".\n\n"
     + "The rows on screen are NOT saved — if you leave this page they will be lost.\n\n"
@@ -1497,6 +1575,7 @@ function rowToTimeEntry(r: any): import("./types").TimeEntry {
     billDtAfter: r.bill_dt_after == null ? null : Number(r.bill_dt_after),
     billTotal: Number(r.bill_total ?? 0),
     employeeKey: r.employee_key ?? null,
+    linkedToId: r.linked_to_id ?? null,
     userId: r.user_id ?? null,
     status: r.status ?? null,
     sortOrder: r.sort_order ?? 0,
@@ -1530,7 +1609,7 @@ function rowToTimeEntry(r: any): import("./types").TimeEntry {
  *  Rate-neutral for jobs whose rate card has identical rates across all
  *  specialties under a position (the common case). Operators can still
  *  override via the cascading dropdown. */
-function defaultSpecialtyIdForPosition(positionId: string | null | undefined): string | null {
+export function defaultSpecialtyIdForPosition(positionId: string | null | undefined): string | null {
   if (!positionId) return null;
   const candidates = _cache.specialties
     .filter((s) => s.positionId === positionId && s.isActive !== false)
@@ -1562,6 +1641,7 @@ function timesheetEntryToRow(
     is_holiday: !!e.isHoliday,
     holiday_multiplier: e.holidayMultiplier ?? null,
     employee_key: e.employeeKey ?? null,
+    linked_to_id: e.linkedToId ?? null,   // #125: line 2's own row
     user_id: e.userId ?? null,
     position: e.position,
     first_name: e.firstName,

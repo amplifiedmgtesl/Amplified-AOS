@@ -7,6 +7,7 @@
 
 import type { CheckFn, Finding, HealthContext } from "../types";
 import type { TimeEntry } from "@/lib/store/types";
+import { dayStatus, dayTimes, entriesOf, pairEntries, type PersonDay } from "@/lib/timekeeping/person-day";
 
 /** A work day counts as over at noon the next day — late enough that a shift
  *  running past midnight has finished, early enough to chase it the morning
@@ -17,7 +18,7 @@ export function dayIsOver(workDate: string | undefined, now: Date): boolean {
   return now.getTime() >= new Date(y, m - 1, d + 1, 12, 0, 0).getTime();
 }
 
-const who = (e: Pick<TimeEntry, "firstName" | "lastName">) =>
+const who = ({ main: e }: PersonDay) =>
   `${e.firstName ?? ""} ${e.lastName ?? ""}`.trim() || "(unnamed)";
 
 function nameList(names: string[], max = 6): string {
@@ -25,17 +26,21 @@ function nameList(names: string[], max = 6): string {
   return uniq.slice(0, max).join(", ") + (uniq.length > max ? `, +${uniq.length - max} more` : "");
 }
 
-function groupByDay(rows: TimeEntry[]): Map<string, TimeEntry[]> {
-  const m = new Map<string, TimeEntry[]>();
-  for (const r of rows) {
-    const k = r.workDate || "(no date)";
-    m.set(k, [...(m.get(k) ?? []), r]);
+// Every check works on people, not stored rows: someone with a second position
+// or shift is two linked rows but one person (#125).
+const peopleOn = (ctx: HealthContext) => pairEntries(ctx.timesheetEntries);
+
+function groupByDay(people: PersonDay[]): Map<string, PersonDay[]> {
+  const m = new Map<string, PersonDay[]>();
+  for (const d of people) {
+    const k = d.main.workDate || "(no date)";
+    m.set(k, [...(m.get(k) ?? []), d]);
   }
   return new Map([...m].sort(([a], [b]) => a.localeCompare(b)));
 }
 
-/** Rows that represent someone expected to work (not a no-show / rejected). */
-const isLive = (e: TimeEntry) => e.status !== "no_show" && e.status !== "rejected";
+/** Someone expected to work (not a no-show / rejected). */
+const isLive = (d: PersonDay) => !["no_show", "rejected"].includes(dayStatus(d) ?? "");
 
 const jobHref = (ctx: HealthContext, tab: string) =>
   `/job-requests/${encodeURIComponent(ctx.jobRequest.id)}?tab=${tab}`;
@@ -43,7 +48,7 @@ const jobHref = (ctx: HealthContext, tab: string) =>
 export const crewTimesheetChecks: CheckFn[] = [
   // 1. Day is over but people still have no time at all.
   (ctx) => {
-    const rows = ctx.timesheetEntries.filter((e) => e.status === "planned" && dayIsOver(e.workDate, ctx.now));
+    const rows = peopleOn(ctx).filter((d) => dayStatus(d) === "planned" && dayIsOver(d.main.workDate, ctx.now));
     return [...groupByDay(rows)].map(([day, list]) => ({
       id: `timesheet.no_actual_time:${day}`,
       severity: "warning",
@@ -58,9 +63,11 @@ export const crewTimesheetChecks: CheckFn[] = [
 
   // 2. Signed in but never signed out.
   (ctx) => {
-    const rows = ctx.timesheetEntries.filter((e) =>
-      isLive(e) && dayIsOver(e.workDate, ctx.now)
-      && ((e.timeIn1 && !e.timeOut1) || (e.timeIn2 && !e.timeOut2)));
+    const rows = peopleOn(ctx).filter((d) => {
+      const t = dayTimes(d);
+      return isLive(d) && dayIsOver(d.main.workDate, ctx.now)
+        && ((t.timeIn1 && !t.timeOut1) || (t.timeIn2 && !t.timeOut2));
+    });
     return [...groupByDay(rows)].map(([day, list]) => ({
       id: `timesheet.missing_time_out:${day}`,
       severity: "warning",
@@ -75,14 +82,14 @@ export const crewTimesheetChecks: CheckFn[] = [
 
   // 3. Time entered, day over, still waiting for approval.
   (ctx) => {
-    const rows = ctx.timesheetEntries.filter((e) => e.status === "submitted" && dayIsOver(e.workDate, ctx.now));
+    const rows = peopleOn(ctx).filter((d) => dayStatus(d) === "submitted" && dayIsOver(d.main.workDate, ctx.now));
     if (rows.length === 0) return [];
     const days = [...groupByDay(rows).keys()];
     return [{
       id: "timesheet.unapproved_past",
       severity: "warning",
       category: "timesheet",
-      title: `${rows.length} timesheet ${rows.length === 1 ? "row" : "rows"} waiting for approval`,
+      title: `${rows.length} timesheet ${rows.length === 1 ? "entry" : "entries"} waiting for approval`,
       detail: `Pending on ${days.slice(0, 5).join(", ")}${days.length > 5 ? `, +${days.length - 5} more` : ""}.`,
       downstream: "Only approved time goes on invoices and into payroll.",
       fixHref: "/timekeeping/review",
@@ -92,13 +99,15 @@ export const crewTimesheetChecks: CheckFn[] = [
 
   // 4. A Time Clock punch was captured but never reached the timesheet (#44).
   (ctx) => {
-    const byId = new Map(ctx.timesheetEntries.map((e) => [e.id, e] as const));
+    // Captures are kept under the person's main row, whichever line was punched.
+    const byId = new Map(peopleOn(ctx).map((d) => [d.main.id, d] as const));
     const lost: string[] = [];
     for (const c of ctx.captures) {
-      const e = byId.get(c.timesheetEntryId);
-      if (!e) continue;
+      const d = byId.get(c.timesheetEntryId);
+      if (!d) continue;
+      const e = dayTimes(d);
       const missing = (c.in1 && !e.timeIn1) || (c.out1 && !e.timeOut1) || (c.in2 && !e.timeIn2) || (c.out2 && !e.timeOut2);
-      if (missing) lost.push(`${who(e)} (${e.workDate ?? "no date"})`);
+      if (missing) lost.push(`${who(d)} (${d.main.workDate ?? "no date"})`);
     }
     if (lost.length === 0) return [];
     return [{
@@ -119,20 +128,23 @@ export const crewTimesheetChecks: CheckFn[] = [
     const posWithSpecs = new Set(ctx.specialties.filter((s) => s.isActive !== false).map((s) => s.positionId));
     const multiShift = ctx.shifts.length >= 2;
     const gaps: string[] = [];
-    for (const e of ctx.timesheetEntries) {
-      if (!isLive(e) || e.status === "approved") continue;
-      const miss: string[] = [];
-      if (!e.positionId) miss.push("position");
-      else if (posWithSpecs.has(e.positionId) && !e.specialtyId) miss.push("specialty");
-      if (multiShift && !e.shiftId) miss.push("shift");
-      if (miss.length) gaps.push(`${who(e)} (${miss.join(", ")})`);
+    for (const d of peopleOn(ctx)) {
+      if (!isLive(d)) continue;
+      const miss = new Set<string>();
+      for (const e of entriesOf(d)) {
+        if (e.status === "approved") continue;
+        if (!e.positionId) miss.add("position");
+        else if (posWithSpecs.has(e.positionId) && !e.specialtyId) miss.add("specialty");
+        if (multiShift && !e.shiftId) miss.add("shift");
+      }
+      if (miss.size) gaps.push(`${who(d)} (${[...miss].join(", ")})`);
     }
     if (gaps.length === 0) return [];
     return [{
       id: "timesheet.missing_role",
       severity: "warning",
       category: "timesheet",
-      title: `${gaps.length} timesheet ${gaps.length === 1 ? "row is" : "rows are"} missing a position, specialty or shift`,
+      title: `${gaps.length} timesheet ${gaps.length === 1 ? "entry is" : "entries are"} missing a position, specialty or shift`,
       detail: `${nameList(gaps)}.`,
       downstream: "Times can't be entered on these rows (or at the Time Clock) until they're filled in.",
       fixHref: "/timekeeping",
@@ -162,15 +174,15 @@ export const crewTimesheetChecks: CheckFn[] = [
     if (planned.length === 0) return [];   // #6 covers the whole-job case
     const dayDate = new Map(ctx.days.map((d) => [d.id, d.eventDate] as const));
     const plannedKey = new Set(planned.map((a) => `${a.employeeKey}|${dayDate.get(a.jobRequestDayId) ?? ""}`));
-    const extra = ctx.timesheetEntries.filter((e) =>
-      isLive(e) && e.employeeKey && !plannedKey.has(`${e.employeeKey}|${e.workDate ?? ""}`));
+    const extra = peopleOn(ctx).filter((d) =>
+      isLive(d) && d.main.employeeKey && !plannedKey.has(`${d.main.employeeKey}|${d.main.workDate ?? ""}`));
     if (extra.length === 0) return [];
     return [{
       id: "crew.unplanned_worker",
       severity: "info",
       category: "crew",
-      title: `${extra.length} timesheet ${extra.length === 1 ? "row isn't" : "rows aren't"} on Assigned Crew`,
-      detail: `${nameList(extra.map((e) => `${who(e)} (${e.workDate ?? "no date"})`))}.`,
+      title: `${extra.length} timesheet ${extra.length === 1 ? "entry isn't" : "entries aren't"} on Assigned Crew`,
+      detail: `${nameList(extra.map((d) => `${who(d)} (${d.main.workDate ?? "no date"})`))}.`,
       downstream: "Usually walk-ups added on site. Fine — but they won't be on printed schedules.",
     }];
   },
@@ -179,15 +191,15 @@ export const crewTimesheetChecks: CheckFn[] = [
   (ctx) => {
     if (ctx.days.length === 0) return [];
     const jobDays = new Set(ctx.days.map((d) => d.eventDate));
-    const stray = ctx.timesheetEntries.filter((e) => e.workDate && !jobDays.has(e.workDate));
+    const stray = peopleOn(ctx).filter(({ main: e }) => e.workDate && !jobDays.has(e.workDate));
     if (stray.length === 0) return [];
-    const dates = [...new Set(stray.map((e) => e.workDate!))].sort();
+    const dates = [...new Set(stray.map((d) => d.main.workDate!))].sort();
     return [{
       id: "timesheet.date_not_on_job",
       severity: "warning",
       category: "timesheet",
       title: `Timesheet has rows on ${dates.length === 1 ? "a date" : "dates"} not on the job: ${dates.join(", ")}`,
-      detail: `${stray.length} ${stray.length === 1 ? "row is" : "rows are"} dated outside the job's Daily Requirements.`,
+      detail: `${stray.length} ${stray.length === 1 ? "entry is" : "entries are"} dated outside the job's Daily Requirements.`,
       downstream: "Either the date is wrong on the timesheet, or the day is missing from Daily Requirements.",
       fixHref: jobHref(ctx, "daily"),
       fixLabel: "Check the days on Daily Requirements",
@@ -236,6 +248,26 @@ export const crewTimesheetChecks: CheckFn[] = [
       downstream: "Check they're coming, then tick Confirmed.",
       fixHref: jobHref(ctx, "crew"),
       fixLabel: "Confirm on the Assigned Crew tab",
+    }];
+  },
+
+  // 11. Two positions or shifts worked on a Day Rate day. Pay and billing work
+  //     on each half separately, so the day rate would count twice.
+  (ctx) => {
+    const dayRateDates = new Set(ctx.days.filter((d) => d.rateMode === "day").map((d) => d.eventDate));
+    const twice = peopleOn(ctx).filter((d) =>
+      d.linked && isLive(d) && dayRateDates.has(d.main.workDate ?? "")
+      && entriesOf(d).every((r) => Number(r.totalHours) > 0));
+    if (twice.length === 0) return [];
+    return [{
+      id: "timesheet.day_rate_twice",
+      severity: "warning",
+      category: "timesheet",
+      title: `Day rate may count twice for ${twice.length} ${twice.length === 1 ? "person" : "people"}`,
+      detail: `${nameList(twice.map((d) => `${who(d)} (${d.main.workDate})`))} — worked two positions or shifts on a Day Rate day.`,
+      downstream: "Each half gets its own day rate on the invoice and in payroll. Check both before sending.",
+      fixHref: "/timekeeping",
+      fixLabel: "Check them on Timekeeping",
     }];
   },
 ];

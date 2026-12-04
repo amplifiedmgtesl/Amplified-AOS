@@ -14,12 +14,19 @@ import {
   upsertEmployee,
   getPendingStaffEntriesByJobId,
   approveStaffEntry, rejectStaffEntry, setEntryApproved, setEntrySubmitted,
-  setEntryPayrollExempt,
+  setEntryPayrollExempt, saveStaffRowOrder, storedSpecialtyId,
 } from "@/lib/store/app-store";
 import { loadJobCrewSlots } from "@/lib/storage/job-request-assignments";
-import { blankTimeEntry, computeTimeEntry, mealBreakOptions, promoteWorkedStatus, rateOptions, summarizeTimesheet, timeOptions } from "@/lib/store/timekeeping";
-import { formatClock, parseMinutes } from "@/lib/time-utils";
+import { blankTimeEntry, computeTimeEntry, mealBreakOptions, summarizeTimesheet, timeOptions } from "@/lib/store/timekeeping";
+import { formatClock } from "@/lib/time-utils";
 import { resolvePlannedTimes } from "@/lib/jobs/planned-times";
+import { nextDayFlags, PRINT_SORT_LABEL, sortForPrint, type PrintSort } from "@/lib/jobs/print-format";
+import {
+  copyDays, dayHours, dayLocked, dayStatus, dayTimes, editRole, editShared, editTimes, entriesOf, findPersonOnDay,
+  flattenDays, hasTime, lineTwoEntry, mergePlannedSlots, movePerson, pairEntries, personDayKey, replaceDay, workedEntries,
+  type EditContext, type EditResult, type PersonDay, type RolePatch,
+} from "@/lib/timekeeping/person-day";
+import { startRowDrag } from "@/lib/timekeeping/row-drag";
 import type { EmployeeRecord, JobRequest, TimeEntry, Timesheet } from "@/lib/store/types";
 import { EqualizerLoader } from "@/components/shared/equalizer-loader";
 import { JobHealthBanner } from "@/components/shared/job-health-banner";
@@ -54,7 +61,6 @@ function triggerToInt(v: string | null | undefined): number | null {
 }
 
 const TIMES = timeOptions();
-const RATES = rateOptions();
 // POSITIONS is loaded from the store at render time so it stays live
 
 /**
@@ -124,6 +130,45 @@ function LazyTimeSelect({
   );
 }
 
+/**
+ * Position / specialty / shift. Plain text until clicked, then the real
+ * dropdown — every person has two lines (#125), and mounting six full dropdowns
+ * each would crawl on a big day. `follows` mutes a line 2 that's the same as
+ * line 1.
+ */
+function LazyPick({ value, text, options, blank, onChange, disabled, missing, follows, ariaLabel, title }: {
+  value: string; text: string; options: { id: string; name: string }[];
+  /** Label of the empty choice; leave out when the cell can't be blank. */
+  blank?: string;
+  onChange: (v: string) => void;
+  disabled?: boolean; missing?: boolean; follows?: boolean; ariaLabel: string; title?: string;
+}) {
+  const [active, setActive] = useState(false);
+  const open = useCallback((el: HTMLSelectElement | null) => {
+    if (!el) return;
+    el.focus();
+    try { el.showPicker(); } catch { /* older browser: one more click opens it */ }
+  }, []);
+  return (
+    <>
+      {active && !disabled ? (
+        <select ref={open} className="input-tight" aria-label={ariaLabel} value={value}
+          onChange={(e) => { onChange(e.target.value); setActive(false); }}
+          onBlur={() => setActive(false)}>
+          {(blank !== undefined || !value) && <option value="">{blank ?? ""}</option>}
+          {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+        </select>
+      ) : (
+        <button type="button" className={`cell-pick hide-print${missing ? " is-missing" : ""}${follows ? " is-following" : ""}`}
+          disabled={disabled} onClick={() => setActive(true)} title={title} aria-label={`${ariaLabel}: ${text || "not set"}`}>
+          {text || blank || "—"}
+        </button>
+      )}
+      <span className="print-time">{text}</span>
+    </>
+  );
+}
+
 // ─── Dev-only perf logger ────────────────────────────────────────────────────
 // Captures timestamps + arbitrary data through the load lifecycle so we can
 // see exactly where the wall-clock seconds are going. No-op in production.
@@ -180,6 +225,15 @@ function tkPerfDownload(filename?: string) {
 if (TK_PERF_ON && typeof window !== "undefined") {
   (window as any).__tkPerfDownload = tkPerfDownload;
 }
+
+// #124: how the crew is listed. "mine" is the order people were added in, or
+// dragged into (#128); the others only change what is on screen.
+type CrewSort = "mine" | PrintSort;
+const CREW_SORT_KEY = "aos.timekeeping.sort";
+const CREW_SORT_LABEL: Record<CrewSort, string> = { mine: "My order", ...PRINT_SORT_LABEL };
+const parseCrewSort = (v: string | null): CrewSort => (v === "last" || v === "first" || v === "position" ? v : "mine");
+
+const personName = (r: TimeEntry) => [r.firstName, r.lastName].filter(Boolean).join(" ") || r.email || "(unnamed)";
 
 export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false }: { hideBillAlways?: boolean }) {
   // Coordinators and payroll use the admin timekeeping screen but must not
@@ -273,6 +327,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
   // Bulk selection (admin only — gated on !hideBillAlways at render time).
   // Cleared whenever the picker switches timesheets so we never act on
   // entries from a different job.
+  // #125: holds PEOPLE — the main row's id — so both lines are always acted on.
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [busyBatch, setBusyBatch] = useState<null | "approve" | "reject" | "delete">(null);
   // Clear selection on timesheet swap.
@@ -291,12 +346,45 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
   useEffect(() => { setCollapsedOverrides(new Map()); }, [timesheet?.id]);
   // Convenience alias for the in-memory rows of the active timesheet.
   const allRows = useMemo(() => timesheet?.rows ?? [], [timesheet]);
-  // Precomputed id → index map. Avoids O(n²) indexOf in the row map below.
-  const rowIndexById = useMemo(() => {
-    const m = new Map<string, number>();
-    allRows.forEach((r, i) => m.set(r.id, i));
-    return m;
-  }, [allRows]);
+  // #125: what is on screen — one per person per day, two stored rows at most.
+  const allPeople = useMemo(() => pairEntries(allRows), [allRows]);
+
+  // #124: find / sort. The filter resets with the job; the sort is remembered
+  // on this device. Neither changes the saved order.
+  const [nameFilter, setNameFilter] = useState("");
+  const [positionFilter, setPositionFilter] = useState("");
+  const [crewSort, setCrewSort] = useState<CrewSort>("mine");
+  const [printing, setPrinting] = useState(false);   // a printed sheet is always complete
+  useEffect(() => {
+    try { setCrewSort(parseCrewSort(localStorage.getItem(CREW_SORT_KEY))); } catch { /* storage unavailable */ }
+  }, []);
+  function changeCrewSort(next: CrewSort) {
+    setCrewSort(next);
+    try { localStorage.setItem(CREW_SORT_KEY, next); } catch { /* storage unavailable */ }
+  }
+  useEffect(() => { setNameFilter(""); setPositionFilter(""); }, [timesheet?.id]);
+  // Never act on someone the filter is hiding.
+  useEffect(() => { setSelectedIds(new Set()); }, [nameFilter, positionFilter]);
+  const filterOn = !printing && !!(nameFilter.trim() || positionFilter);
+  const visiblePeople = useMemo(() => {
+    const words = nameFilter.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = !filterOn ? allPeople : allPeople.filter((d) => {
+      const name = `${d.main.firstName ?? ""} ${d.main.lastName ?? ""}`.toLowerCase();
+      return words.every((w) => name.includes(w))
+        && (!positionFilter || entriesOf(d).some((r) => r.positionId === positionFilter));
+    });
+    return crewSort === "mine" ? shown : sortForPrint(shown, crewSort, (d) => ({
+      firstName: d.main.firstName ?? "",
+      lastName: d.main.lastName ?? "",
+      position: positionNameById.get(d.main.positionId || "") || d.main.position || "",
+      specialty: specialtyNameById.get(d.main.specialtyId || "") ?? "",
+    }));
+  }, [allPeople, filterOn, nameFilter, positionFilter, crewSort, positionNameById, specialtyNameById]);
+  /** Positions actually on this timesheet, for the filter. */
+  const positionsInUse = useMemo(() => {
+    const ids = new Set(allRows.map((r) => r.positionId).filter(Boolean) as string[]);
+    return allPositions.filter((p) => ids.has(p.id));
+  }, [allRows, allPositions]);
 
   useEffect(() => {
     tkPerf("picker useEffect entered", { pickerKind, pickerKey });
@@ -341,11 +429,11 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
   // Group rows by workDate (with a "no-date" bucket for blank ones), days
   // sorted ascending. The editing UI renders one collapsible card per day.
   const dayGroups = useMemo(() => {
-    const map = new Map<string, typeof allRows>();
-    for (const r of allRows) {
-      const k = r.workDate || "no-date";
+    const map = new Map<string, PersonDay[]>();
+    for (const d of visiblePeople) {
+      const k = d.main.workDate || "no-date";
       const list = map.get(k) ?? [];
-      list.push(r);
+      list.push(d);
       map.set(k, list);
     }
     return Array.from(map.entries()).sort(([a], [b]) => {
@@ -353,15 +441,33 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
       if (b === "no-date") return -1;
       return a.localeCompare(b);
     });
-  }, [allRows]);
+  }, [visiblePeople]);
+  /** Every day on the sheet, filter or not, with its headcount. */
+  const headcountByDay = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const d of allPeople) {
+      const k = d.main.workDate || "no-date";
+      m.set(k, (m.get(k) ?? 0) + 1);
+    }
+    return m;
+  }, [allPeople]);
+  const dayKeys = useMemo(() => Array.from(headcountByDay.keys()).sort((a, b) =>
+    a === "no-date" ? 1 : b === "no-date" ? -1 : a.localeCompare(b)), [headcountByDay]);
+
+  // While filtering, days start open (that's the point of searching) and keep
+  // their own open/closed state, so clearing the filter puts things back.
+  const [filterOverrides, setFilterOverrides] = useState<Map<string, boolean>>(new Map());
+  useEffect(() => { setFilterOverrides(new Map()); }, [filterOn, timesheet?.id]);
+  const dayOverrides = filterOn ? filterOverrides : collapsedOverrides;
+  const setDayOverrides = filterOn ? setFilterOverrides : setCollapsedOverrides;
 
   // Effective collapsed state for a given day:
   //   1. If the user explicitly toggled it → honor that override.
   //   2. Otherwise apply the default: multi-day → collapsed, single-day → expanded.
   function isDayCollapsed(day: string): boolean {
-    const explicit = collapsedOverrides.get(day);
+    const explicit = dayOverrides.get(day);
     if (explicit !== undefined) return explicit;
-    return dayGroups.length > 1;
+    return !filterOn && dayKeys.length > 1;
   }
   // When the user expands a day with many rows, the actual collapse-toggle
   // state change triggers a heavy React render (each row tbody mounts its
@@ -371,16 +477,14 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
   // overlay paints first, exactly the same trick we use on job-switch.
   const [expandingDayKey, setExpandingDayKey] = useState<string | null>(null);
   function setDayCollapsed(day: string, collapsed: boolean) {
-    setCollapsedOverrides((prev) => {
+    setDayOverrides((prev) => {
       const next = new Map(prev);
       next.set(day, collapsed);
       return next;
     });
   }
   function toggleDay(day: string) {
-    const explicit = collapsedOverrides.get(day);
-    const cur = explicit !== undefined ? explicit : dayGroups.length > 1;
-    if (cur) {
+    if (isDayCollapsed(day)) {
       // collapsed → expanded: show the spinner, then expand after a paint.
       setExpandingDayKey(day);
       requestAnimationFrame(() => requestAnimationFrame(() => {
@@ -398,13 +502,13 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
     if (expandingDayKey === null) return;
     // "__all__" sentinel = expand all. Done when every day's override is false.
     const done = expandingDayKey === "__all__"
-      ? dayGroups.length > 0 && dayGroups.every(([d]) => collapsedOverrides.get(d) === false)
+      ? dayGroups.length > 0 && dayGroups.every(([d]) => dayOverrides.get(d) === false)
       : !isDayCollapsed(expandingDayKey);
     if (!done) return;
     const id = requestAnimationFrame(() => setExpandingDayKey(null));
     return () => cancelAnimationFrame(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [expandingDayKey, collapsedOverrides, dayGroups]);
+  }, [expandingDayKey, dayOverrides, dayGroups]);
 
   function expandAll() {
     // Defer the same way — expanding all days at once is the heaviest
@@ -413,13 +517,13 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
     requestAnimationFrame(() => requestAnimationFrame(() => {
       const m = new Map<string, boolean>();
       for (const [d] of dayGroups) m.set(d, false);
-      setCollapsedOverrides(m);
+      setDayOverrides(m);
     }));
   }
   function collapseAll() {
     const m = new Map<string, boolean>();
     for (const [d] of dayGroups) m.set(d, true);
-    setCollapsedOverrides(m);
+    setDayOverrides(m);
   }
 
   useEffect(() => {
@@ -453,41 +557,125 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
     // refreshKey is only incremented by explicit user actions (job sheet change).
   }
 
-  function updateRow(id: string, patch: Partial<TimeEntry>) {
+  // ─── Editing one person's day (#125) ───────────────────────────────────────
+  // Every edit goes through lib/timekeeping/person-day.ts, which keeps the one
+  // or two stored rows right: splitting line 2 off when its position, specialty
+  // or shift differs, and folding it back when it matches again.
+  const editCtx: EditContext = {
+    resolveSpecialty: storedSpecialtyId,
+    // Re-snapshot bill rates + OT/DT thresholds whenever the specialty changes
+    // (migration 20260606a's per-entry snapshot). "+ Add Crew Member" rows have
+    // no specialty until it's picked in the grid, so this is the only moment
+    // they can be priced. Without it they keep blank rates and NULL thresholds
+    // forever, and computeTimeEntry reads NULL as "no OT bucket" — silently
+    // billing a 14-hour day as 14 straight hours. (Connor, MYCHEMIC 2026-08-24.)
+    reprice: (r) => {
+      const rc = r.specialtyId ? rateCardBySpecialty.get(r.specialtyId) : undefined;
+      return rc ? {
+        ...r,
+        billStdRate: rc.hourly, billOtRate: rc.otRate, billDtRate: rc.dtRate,
+        billOtAfter: rc.otAfter, billDtAfter: rc.dtAfter,
+      } : r;
+    },
+    newId: () => newRowId("line2"),
+  };
+  const rowIdCounter = useRef(0);
+  function newRowId(prefix: string): string {
+    return `${prefix}-${Date.now()}-${rowIdCounter.current++}`;
+  }
+
+  function saveDay(mainId: string, r: EditResult) {
     if (!timesheet) return;
-    // promoteWorkedStatus: a 'planned' row becomes a real 'submitted' one as
-    // soon as a crew leader types any time into it (#54).
-    const nextRows = timesheet.rows.map((r) => {
-      if (r.id !== id) return r;
-      const merged = { ...r, ...patch };
-      // Re-snapshot bill rates + OT/DT thresholds whenever the specialty
-      // changes (migration 20260606a's per-entry snapshot).
-      //
-      // addCrewFromJob snapshots at creation because a crew assignment
-      // already carries a specialty. "+ Add Crew Member" rows do NOT — the
-      // operator picks the specialty afterwards in the grid, so this is the
-      // only moment such a row can ever be priced. Without it the row keeps
-      // blankTimeEntry()'s 35/52/70 and NULL thresholds forever, and
-      // computeTimeEntry reads NULL as "no OT bucket" — silently billing a
-      // 14-hour day as 14 straight hours while an identical crew-seeded row
-      // on the same day splits 10 ST + 4 OT. (Connor, MYCHEMIC 2026-08-24.)
-      //
-      // Only fires when the specialty actually changes, so re-snapshotting
-      // never clobbers a deliberate rate on an unrelated edit. Approved rows
-      // can't reach here — the specialty select is disabled when isLocked.
-      if ("specialtyId" in patch && patch.specialtyId !== r.specialtyId) {
-        const rc = merged.specialtyId ? rateCardBySpecialty.get(merged.specialtyId) : undefined;
-        if (rc) {
-          merged.billStdRate = rc.hourly;
-          merged.billOtRate  = rc.otRate;
-          merged.billDtRate  = rc.dtRate;
-          merged.billOtAfter = rc.otAfter;
-          merged.billDtAfter = rc.dtAfter;
-        }
-      }
-      return promoteWorkedStatus(computeTimeEntry(merged));
+    // Line 2 folded back in: its row has to be gone BEFORE the main row is saved
+    // holding both pairs, or the database refuses (it would count twice). Both
+    // calls are queued in this order.
+    if (r.removedId) void deleteTimesheetEntries([r.removedId]).then(reportFailedDelete);
+    persist({ ...timesheet, rows: replaceDay(timesheet.rows, mainId, r.day) });
+  }
+  const setRole = (d: PersonDay, line: 1 | 2, patch: RolePatch) => saveDay(d.main.id, editRole(d, line, patch, editCtx));
+  const setTimes = (d: PersonDay, patch: Parameters<typeof editTimes>[1]) =>
+    saveDay(d.main.id, { day: editTimes(d, patch), removedId: null });
+
+  function reportFailedDelete(res: Awaited<ReturnType<typeof deleteTimesheetEntries>>) {
+    if (!res.error && res.skipped.length === 0) return;
+    const why = res.skipped[0]?.reason;
+    alert(why
+      ? `Can't delete: this entry is ${why}. Unlock it (or void/supersede the invoice) first.`
+      : "This could not be deleted from the database.");
+    setRefreshKey((k) => k + 1);
+  }
+
+  /** Open the person's day, clear any filter, and scroll to them. */
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  function revealPerson(d: PersonDay) {
+    setNameFilter(""); setPositionFilter("");
+    setCollapsedOverrides((prev) => new Map(prev).set(d.main.workDate || "no-date", false));
+    setHighlightId(d.main.id);
+    window.setTimeout(() => {
+      document.querySelector(`tbody[data-person="${CSS.escape(d.main.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 150);
+    window.setTimeout(() => setHighlightId((cur) => (cur === d.main.id ? null : cur)), 4000);
+  }
+
+  function changePerson(d: PersonDay, emp: PickerEmployee) {
+    if (!timesheet) return;
+    const clash = findPersonOnDay(timesheet.rows, emp.employeeKey, d.main.workDate, d.main.id);
+    if (clash) {
+      alert(`${emp.fullName} is already on ${d.main.workDate}.`);
+      revealPerson(clash);
+      return;
+    }
+    const next = editShared(d, {
+      employeeKey: emp.employeeKey,
+      firstName: emp.firstName || emp.fullName.split(" ")[0] || "",
+      lastName: emp.lastName || emp.fullName.split(" ").slice(1).join(" ") || "",
+      phone: emp.phone || "",
+      email: emp.email || "",
     });
-    persist({ ...timesheet, rows: nextRows });
+    // #88: swapping the person on a row with no time (a no-show's replacement)
+    // must not push it into the approval queue — it's Planned until time lands.
+    const restatus = (r: TimeEntry): TimeEntry =>
+      r.status === "approved" ? r : { ...r, status: hasTime(r) ? "submitted" : "planned" };
+    saveDay(d.main.id, { day: { main: restatus(next.main), linked: next.linked && restatus(next.linked) }, removedId: null });
+  }
+
+  // Start/End Date came off the line (the day heading has the date, and the end
+  // date is worked out from the times), so moving someone is its own action.
+  const [moveModal, setMoveModal] = useState<null | { mainId: string; date: string }>(null);
+  function moveToDay() {
+    if (!timesheet || !moveModal?.date) return;
+    const d = allPeople.find((x) => x.main.id === moveModal.mainId);
+    if (!d) { setMoveModal(null); return; }
+    const clash = findPersonOnDay(timesheet.rows, d.main.employeeKey, moveModal.date, d.main.id);
+    if (clash) { alert(`${personName(d.main)} is already on ${moveModal.date}.`); return; }
+    const isHol = holidayDateSet.has(moveModal.date);
+    const day = editShared(d, {
+      workDate: moveModal.date, endDate: moveModal.date,
+      isHoliday: isHol, holidayMultiplier: isHol ? effectiveHolidayMultiplier : null,
+    });
+    saveDay(d.main.id, { day, removedId: null });
+    setMoveModal(null);
+    revealPerson(day);
+  }
+
+  // #128: drag to reorder, both lines together, within the day.
+  const canReorder = crewSort === "mine" && !filterOn;
+  function reorder(mainId: string, beforeId: string | null) {
+    if (!timesheet) return;
+    const rows = movePerson(timesheet.rows, mainId, beforeId);
+    if (rows === timesheet.rows) return;
+    const before = new Map(timesheet.rows.map((r, i) => [r.id, i]));
+    persist({ ...timesheet, rows });
+    // The sheet save skips staff-app rows, so their place is saved on its own.
+    void saveStaffRowOrder(rows
+      .map((r, i) => ({ r, i }))
+      .filter(({ r, i }) => r.userId && before.get(r.id) !== i)
+      .map(({ r, i }) => ({ id: r.id, sortOrder: i })));
+  }
+  function nudge(d: PersonDay, people: PersonDay[], step: "up" | "down" | "top") {
+    const i = people.findIndex((x) => x.main.id === d.main.id);
+    if (step === "down") { if (i < people.length - 1) reorder(d.main.id, people[i + 2]?.main.id ?? null); return; }
+    if (i > 0) reorder(d.main.id, people[step === "top" ? 0 : i - 1].main.id);
   }
 
   // Payroll 5hr-minimum exemption. Bypasses persist()/updateRow on purpose:
@@ -496,20 +684,46 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
   // exactly the rows that need it. Local state is updated directly and the
   // single column is written on its own.
   const [exemptSavingIds, setExemptSavingIds] = useState<Set<string>>(new Set());
-  function setRowPayrollExempt(id: string, exempt: boolean) {
+  function setDayPayrollExempt(d: PersonDay, exempt: boolean) {
     if (!timesheet) return;
-    const applyLocal = (value: boolean) => setTimesheet((ts) => ts
-      ? { ...ts, rows: ts.rows.map((r) => r.id === id ? { ...r, payrollDailyRulesExempt: value } : r) }
-      : ts);
-    applyLocal(exempt);
-    setExemptSavingIds((s) => new Set(s).add(id));
-    void setEntryPayrollExempt(id, exempt).then((failure) => {
-      setExemptSavingIds((s) => { const n = new Set(s); n.delete(id); return n; });
-      if (failure) {
-        applyLocal(!exempt);
-        alert(`Could not set the 5-hour-minimum exemption.\n\n${failure}`);
-      }
-    });
+    // Both halves of the day; a half already in a payroll run is fixed.
+    for (const { id } of entriesOf(d).filter((r) => !r.payrollRunId)) {
+      const applyLocal = (value: boolean) => setTimesheet((ts) => ts
+        ? { ...ts, rows: ts.rows.map((r) => r.id === id ? { ...r, payrollDailyRulesExempt: value } : r) }
+        : ts);
+      applyLocal(exempt);
+      setExemptSavingIds((s) => new Set(s).add(id));
+      void setEntryPayrollExempt(id, exempt).then((failure) => {
+        setExemptSavingIds((s) => { const n = new Set(s); n.delete(id); return n; });
+        if (failure) {
+          applyLocal(!exempt);
+          alert(`Could not set the 5-hour-minimum exemption.\n\n${failure}`);
+        }
+      });
+    }
+  }
+
+  // Add someone to the employee master from a picker. The insert is awaited so
+  // the employee_key exists before a timesheet row references it — racing it
+  // rolled back whole autosave batches.
+  async function createEmployee(typedName: string): Promise<PickerEmployee> {
+    const parts = typedName.trim().split(/\s+/);
+    const firstName = parts[0] ?? "";
+    const lastName  = parts.slice(1).join(" ");
+    const fullName  = [firstName, lastName].filter(Boolean).join(" ") || typedName.trim();
+    const newEmployee: EmployeeRecord = {
+      employeeKey: `emp-${Date.now()}`,
+      fullName, firstName, lastName,
+      type: "contractor",  // default; user can change in Maintenance
+      // Today's hire date puts them in HR's onboarding backlog.
+      hireDate: new Date().toISOString().slice(0, 10),
+    };
+    const { error } = await upsertEmployee(newEmployee);
+    if (error) throw error;
+    setRefreshKey((k) => k + 1);
+    const picked: PickerEmployee = { employeeKey: newEmployee.employeeKey, fullName, firstName, lastName, email: "", phone: "" };
+    pushEmployeeIntoCache(picked);
+    return picked;
   }
 
   // True while the "+ Add Crew Member" modal is open. We use a modal-first
@@ -522,10 +736,24 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
   const [addCrewDate, setAddCrewDate] = useState<string>("");
   function addRowForEmployee(emp: PickerEmployee) {
     if (!timesheet) return;
-    const stamp = Date.now();
     const date = addCrewDate || undefined;
+    // #125: one entry per person per day.
+    const clash = findPersonOnDay(timesheet.rows, emp.employeeKey, date);
+    if (clash) {
+      alert(`${emp.fullName} is already on ${date}. Use line 2 for a second position or shift.`);
+      revealPerson(clash);
+      return;
+    }
+    // Same name under another employee record: probably the same person.
+    const sameName = allPeople.find((d) => (d.main.workDate || undefined) === date
+      && d.main.employeeKey !== emp.employeeKey
+      && personName(d.main).trim().toLowerCase() === emp.fullName.trim().toLowerCase());
+    if (sameName && !confirm(`${emp.fullName} is already on ${date ?? "this day"} under a different employee record. Add anyway?`)) {
+      revealPerson(sameName);
+      return;
+    }
     const isHol = !!date && holidayDateSet.has(date);
-    const base = blankTimeEntry(`manual-${stamp}`);
+    const base = blankTimeEntry(newRowId("manual"));
     persist({
       ...timesheet,
       rows: [...timesheet.rows, computeTimeEntry({
@@ -548,11 +776,10 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
     });
   }
 
-  // Phase 2 canonical path — seeds one TimeEntry per per-day crew assignment
-  // on the selected job_request. Each row carries the right workDate, shiftId,
-  // and (Phase 3) positionId/specialtyId/employeeKey from the assignment.
-  // Dedupes against existing rows by (employee_key, work_date, shift_id) so
-  // re-running the button doesn't double-add.
+  // Seeds one entry per PERSON per day from the job's crew assignments (#125).
+  // Someone assigned to two shifts that day gets line 1 for the first and line 2
+  // for the second — it used to add them twice. Re-running the button only adds
+  // what's missing.
   const [addingCrew, setAddingCrew] = useState(false);
   const [copyingPlanned, setCopyingPlanned] = useState(false);
   // Phase 2: shift label lookup for the selected job, so per-row chips can
@@ -705,24 +932,15 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
         alert(`${jobLabel}\n\nNo crew is assigned to this job yet. Check that it's the right job, or add crew on its Assigned Crew tab.`);
         return;
       }
-      // Dedupe key — same employee on same day + same shift counts as one row.
-      //
-      // ⚠ This key can only see employee_key, so it cannot tell that two
-      // `employees` rows are the same human — and prod has duplicates
-      // (Shelby Bowman is both AES-00639 and emp-1784912488774; Chris vs
-      // Christopher Travis; Abby vs Abbey Davis). On Neon Nights
-      // 2026-08-12 that let one click silently append four people who
-      // were already on the day under their other record to a day Sean
-      // Brown had finished, entered and approved. The key can't be made
-      // correct until `employees` is de-duplicated, so instead of
-      // pretending it's safe we show the operator what's about to land.
+      // ⚠ People are matched by employee_key, so two `employees` records for the
+      // same human still look like two people. On Neon Nights 2026-08-12 that let
+      // one click silently append four people who were already on the day under
+      // their other record. The real fix is merging the records; until then the
+      // confirm below names who is landing on a day already in use.
       // #106: on a single-shift job a missing shift MEANS the one shift, on both
-      // sides of the key — otherwise rows imported before auto-fill (shift
-      // NULL) wouldn't match new ones (shift filled) and would import twice.
+      // sides — otherwise rows imported before auto-fill (shift NULL) wouldn't
+      // match new ones (shift filled) and would import twice.
       const shiftKey = (s: string | null | undefined) => s || onlyShiftId || "";
-      const seen = new Set(timesheet.rows.map((r) =>
-        `${r.employeeKey || ""}|${r.workDate || ""}|${shiftKey(r.shiftId)}`
-      ));
       const positions = loadPositions();
       const employees = loadEmployees();
       // Unfilled crew slots carry no employee. They used to become a
@@ -740,32 +958,28 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
           .map((s) => s.eventDate)
           .filter(Boolean),
       )).sort();
-      const additions: TimeEntry[] = [];
-      slots.forEach((slot, idx) => {
-        if (!slot.employeeKey) return;
-        if (noWindowDays.includes(slot.eventDate)) return;
-        const key = `${slot.employeeKey}|${slot.eventDate}|${shiftKey(slot.shiftId)}`;
-        if (seen.has(key)) return;
-        const emp = slot.employeeKey ? employees.find((e) => e.employeeKey === slot.employeeKey) : null;
-        // #73: no invented default — a slot with no position imports blank, and
-        // approval already refuses rows missing their position/specialty.
-        const posName = positions.find((p) => p.id === slot.positionId)?.name || "";
+      const additions: TimeEntry[] = [];      // new people's rows
+      const added: PersonDay[] = [];
+      const secondLines: PersonDay[] = [];    // people already here who gained line 2
+      const notAdded: string[] = [];          // a shift that has nowhere to go
+      const newMain = (slot: (typeof slots)[number]): TimeEntry => {
+        const emp = employees.find((e) => e.employeeKey === slot.employeeKey) ?? null;
         const isHol = holidayDateSet.has(slot.eventDate);
-        // Snapshot bill rates + OT/DT thresholds from rate card (migration
-        // 20260606a). Specialty-keyed lookup; falls back to blankTimeEntry
-        // defaults when missing. Thresholds left null fall through to the
-        // legacy 8/12 default in computeTimeEntry.
+        // Bill rates + OT/DT thresholds come from the rate card (migration
+        // 20260606a), keyed by specialty.
         const rc = slot.specialtyId ? rateCardBySpecialty.get(slot.specialtyId) : undefined;
-        additions.push(computeTimeEntry({
-          ...blankTimeEntry(`crew-${Date.now()}-${idx}`),
-          position: posName,
+        return computeTimeEntry({
+          ...blankTimeEntry(newRowId("crew")),
+          // #73: no invented default — a slot with no position imports blank, and
+          // approval already refuses rows missing their position/specialty.
+          position: positions.find((p) => p.id === slot.positionId)?.name || "",
           positionId: slot.positionId,
           specialtyId: slot.specialtyId,
           firstName: emp?.firstName || emp?.fullName?.split(" ")?.[0] || "",
           lastName:  emp?.lastName  || emp?.fullName?.split(" ")?.slice(1).join(" ") || "",
           phone: emp?.phone || "",
           email: emp?.email || "",
-          employeeKey: slot.employeeKey || null,
+          employeeKey: slot.employeeKey,
           workDate: slot.eventDate || undefined,
           endDate:  slot.eventDate || undefined,
           // Actual times start BLANK — the scheduled window is "planned", not
@@ -777,12 +991,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
           shiftId: slot.shiftId || onlyShiftId,
           isHoliday: isHol,
           holidayMultiplier: isHol ? effectiveHolidayMultiplier : null,
-          // #54: 'planned', not 'submitted'. Nobody has worked this row — it
-          // was seeded from a crew assignment and its actual times are blank
-          // by design. Marking it submitted put ten empty zero-hour rows into
-          // Timesheet Review awaiting approval, where they could be approved
-          // as-is. Before Phase 0 the import pre-filled the scheduled window,
-          // so 'submitted' was at least coherent; now it is simply false.
+          // #54: 'planned', not 'submitted' — nobody has worked it yet.
           // promoteWorkedStatus() flips it the instant any time lands.
           status: "planned",
           ...(rc ? {
@@ -792,17 +1001,66 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
             billOtAfter: rc.otAfter,
             billDtAfter: rc.dtAfter,
           } : {}),
-        }));
-        seen.add(key);
-      });
-      if (additions.length === 0 && noWindowDays.length > 0) {
+        });
+      };
+      const withLineTwo = (d: PersonDay, slot: (typeof slots)[number]): PersonDay => editRole(d, 2, {
+        position: positions.find((p) => p.id === slot.positionId)?.name || "",
+        positionId: slot.positionId,
+        specialtyId: slot.specialtyId,
+        shiftId: slot.shiftId || onlyShiftId,
+      }, editCtx).day;
+
+      const slotsByPerson = new Map<string, typeof slots>();
+      for (const slot of slots) {
+        if (!slot.employeeKey || noWindowDays.includes(slot.eventDate)) continue;
+        const key = personDayKey(slot.employeeKey, slot.eventDate);
+        slotsByPerson.set(key, [...(slotsByPerson.get(key) ?? []), slot]);
+      }
+      const onSheet = new Map<string, PersonDay[]>();
+      for (const d of allPeople) {
+        const key = personDayKey(d.main.employeeKey, d.main.workDate);
+        if (key) onSheet.set(key, [...(onSheet.get(key) ?? []), d]);
+      }
+      for (const [key, mine] of slotsByPerson) {
+        // Earliest shift on line 1, when every shift has its own planned start.
+        const ordered = mine.every((s) => s.plannedIn1)
+          ? [...mine].sort((a, b) => a.plannedIn1!.localeCompare(b.plannedIn1!)) : mine;
+        const here = onSheet.get(key) ?? [];
+        const covered = new Set(here.flatMap(entriesOf).map((r) => shiftKey(r.shiftId)));
+        const missing = ordered.filter((s) => !covered.has(shiftKey(s.shiftId)));
+        if (missing.length === 0) continue;
+        let left = missing;
+        if (here.length === 0) {
+          let d: PersonDay = { main: newMain(missing[0]), linked: null };
+          if (missing[1]) d = withLineTwo(d, missing[1]);
+          added.push(d);
+          additions.push(...entriesOf(d));
+          left = missing.slice(2);
+        } else {
+          // Already on the day: the new shift goes on line 2 if it's free.
+          const d = here[0];
+          const free = here.length === 1 && !d.linked && !d.main.userId && !dayLocked(d)
+            && !d.main.timeIn2 && !d.main.timeOut2 && missingRole(d.main).length === 0;
+          const next = free ? withLineTwo(d, missing[0]) : d;
+          if (next.linked) { secondLines.push(next); left = missing.slice(1); }
+        }
+        for (const s of left) {
+          const who = here[0]?.main ?? added[added.length - 1].main;
+          notAdded.push(`${personName(who)}, ${s.eventDate}${s.shiftLabel ? `, ${s.shiftLabel}` : ""}`);
+        }
+      }
+      const notAddedNote = notAdded.length > 0
+        ? `\n\nNot added — this person's two lines are already used:\n${notAdded.slice(0, 8).map((t) => `  • ${t}`).join("\n")}${notAdded.length > 8 ? `\n  …and ${notAdded.length - 8} more` : ""}`
+        : "";
+      const changed = added.length + secondLines.length;
+      if (changed === 0 && noWindowDays.length > 0) {
         alert(`Can't add crew for ${noWindowDays.join(", ")} — ${noWindowDays.length === 1 ? "that day has" : "those days have"} no start/end times. Set them on the Job Request → Daily Requirements tab first.`);
         return;
       }
-      if (additions.length === 0) {
-        alert(unfilled > 0
+      if (changed === 0) {
+        alert((unfilled > 0
           ? `Nothing to add. ${unfilled} crew assignment${unfilled === 1 ? " has" : "s have"} no employee picked yet — set those on the Job Request → Assigned Crew tab. Everyone else is already on this timesheet.`
-          : `All ${slots.length} crew assignments are already on this timesheet.`);
+          : notAdded.length > 0 ? "Nothing to add." : `All ${slots.length} crew assignments are already on this timesheet.`) + notAddedNote);
         return;
       }
       // The guard that was missing. This button appends silently, so on a
@@ -813,7 +1071,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
       const datesWithRows = new Set(
         timesheet.rows.map((r) => r.workDate).filter(Boolean) as string[]
       );
-      const ontoUsedDays = additions.filter((a) => a.workDate && datesWithRows.has(a.workDate));
+      const ontoUsedDays = added.map((d) => d.main).filter((a) => a.workDate && datesWithRows.has(a.workDate));
       if (ontoUsedDays.length > 0) {
         const byDate = new Map<string, string[]>();
         for (const a of ontoUsedDays) {
@@ -825,7 +1083,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
           .map(([d, names]) => `${d} (already has time entered)\n    ${names.join("\n    ")}`)
           .join("\n\n");
         const ok = window.confirm(
-          `Add ${additions.length} row${additions.length === 1 ? "" : "s"} from this job's crew assignments?\n\n`
+          `Add ${added.length} ${added.length === 1 ? "person" : "people"} from this job's crew assignments?\n\n`
           + `${ontoUsedDays.length} would go onto days that already have entries:\n\n${summary}\n\n`
           + `Check these people aren't already on those days under a different employee record.`
           + (unfilled > 0
@@ -836,9 +1094,14 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
       } else if (unfilled > 0) {
         alert(`Skipping ${unfilled} crew assignment${unfilled === 1 ? "" : "s"} with no employee picked yet — set those on the Job Request → Assigned Crew tab.`);
       }
-      persist({ ...timesheet, rows: [...timesheet.rows, ...additions] });
-      if (noWindowDays.length > 0) {
-        alert(`Added ${additions.length} row${additions.length === 1 ? "" : "s"}. Not added: ${noWindowDays.join(", ")} — no start/end times. Set them on Daily Requirements, then run Add Crew from Job again.`);
+      const updated = secondLines.reduce((rows, d) => replaceDay(rows, d.main.id, d), timesheet.rows);
+      persist({ ...timesheet, rows: [...updated, ...additions] });
+      if (noWindowDays.length > 0 || secondLines.length > 0 || notAdded.length > 0) {
+        alert([
+          `Added ${added.length} ${added.length === 1 ? "person" : "people"}.`,
+          secondLines.length > 0 ? `Filled in line 2 for ${secondLines.map((d) => personName(d.main)).join(", ")}.` : "",
+          noWindowDays.length > 0 ? `Not added: ${noWindowDays.join(", ")} — no start/end times. Set them on Daily Requirements, then run Add Crew from Job again.` : "",
+        ].filter(Boolean).join("\n") + notAddedNote);
       }
     } catch (e) {
       console.error("[timekeeping] addCrewFromJob failed:", e);
@@ -864,16 +1127,16 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
   const [copyModal, setCopyModal] = useState<null | { reason: string }>(null);
   /** Rows "Copy Planned N" counts. Planned-times availability needs the crew
    *  slots (async), so rows with no plan are only reported after the run. */
-  function isCopyEligible(r: TimeEntry): boolean {
-    if (r.status === "approved" || r.status === "no_show" || !r.employeeKey) return false;
-    if (r.timeIn1 || r.timeOut1 || r.timeIn2 || r.timeOut2) return false;
-    return missingRole(r).length === 0;
+  function isCopyEligible(d: PersonDay): boolean {
+    const status = dayStatus(d);
+    if (status === "approved" || status === "no_show" || !d.main.employeeKey) return false;
+    if (entriesOf(d).some(hasTime)) return false;
+    return missingRole(d.main).length === 0 && missingRole(lineTwoEntry(d)).length === 0;
   }
   async function copyPlannedToActual(reason: string) {
     if (!timesheet || pickerKind !== "job") return;
     const trimmedReason = reason.trim();
     if (!trimmedReason) { alert("A reason is required."); return; }
-    const inScope = (r: TimeEntry) => selectedIds.has(r.id);
     setCopyingPlanned(true);
     try {
       const slots = await loadJobCrewSlots(pickerKey);
@@ -886,28 +1149,27 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
       }
       let filled = 0, skippedFilled = 0, skippedLocked = 0, noPlan = 0, noRole = 0, skippedNoShow = 0;
       const filledDays = new Set<string>();
-      const nextRows = timesheet.rows.map((r) => {
-        if (!inScope(r)) return r;
-        if (r.status === "approved") { skippedLocked++; return r; }
-        if (r.status === "no_show") { skippedNoShow++; return r; }
-        const hasActual = !!(r.timeIn1 || r.timeOut1 || r.timeIn2 || r.timeOut2);
-        if (hasActual) { skippedFilled++; return r; }
-        if (missingRole(r).length > 0) { noRole++; return r; }
-        const s = bySlotKey.get(`${r.employeeKey || ""}|${r.workDate || ""}|${shiftKey(r.shiftId)}`);
-        if (!s) { noPlan++; return r; }
+      const slotOf = (r: TimeEntry) => bySlotKey.get(`${r.employeeKey || ""}|${r.workDate || ""}|${shiftKey(r.shiftId)}`) ?? null;
+      const nextRows = flattenDays(allPeople.map((d) => {
+        if (!selectedIds.has(d.main.id)) return d;
+        const status = dayStatus(d);
+        if (status === "approved") { skippedLocked++; return d; }
+        if (status === "no_show") { skippedNoShow++; return d; }
+        if (entriesOf(d).some(hasTime)) { skippedFilled++; return d; }
+        if (!isCopyEligible(d)) { noRole++; return d; }
         // Shared resolver with the print documents and the kiosk — all have to
         // resolve "expected" identically. The slot row carries both the
         // assignment's planned_* and its day's window.
-        const { pair1, pair2, isEmpty } = resolvePlannedTimes(s, s);
-        if (isEmpty) { noPlan++; return r; }
+        const s = mergePlannedSlots(slotOf(d.main), slotOf(lineTwoEntry(d)));
+        const plan = s && resolvePlannedTimes(s, s);
+        if (!plan || plan.isEmpty) { noPlan++; return d; }
         filled++;
-        if (r.workDate) filledDays.add(r.workDate);
-        return promoteWorkedStatus(computeTimeEntry({
-          ...r,
-          timeIn1: pair1.in ?? "", timeOut1: pair1.out ?? "",
-          timeIn2: pair2.in ?? "", timeOut2: pair2.out ?? "",
-        }));
-      });
+        if (d.main.workDate) filledDays.add(d.main.workDate);
+        return editTimes(d, {
+          timeIn1: plan.pair1.in ?? "", timeOut1: plan.pair1.out ?? "",
+          timeIn2: plan.pair2.in ?? "", timeOut2: plan.pair2.out ?? "",
+        });
+      }));
       const skipped = [
         skippedFilled ? `${skippedFilled} already had times` : "",
         skippedLocked ? `${skippedLocked} approved (locked)` : "",
@@ -949,31 +1211,24 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
   // job-request crew assignments.
   function duplicateDay(sourceDay: string, targetDay: string) {
     if (!timesheet) return;
-    const sourceRows = timesheet.rows.filter((r) => (r.workDate || "no-date") === sourceDay);
-    if (sourceRows.length === 0) {
+    const source = allPeople.filter((d) => (d.main.workDate || "no-date") === sourceDay);
+    if (source.length === 0) {
       alert(`${sourceDay} has no entries to copy.`);
       return;
     }
-    if (!confirm(`Copy ${sourceRows.length} ${sourceRows.length === 1 ? "person" : "people"} from ${sourceDay} to ${targetDay}? Times start blank.`)) return;
     const isHol = targetDay !== "no-date" && holidayDateSet.has(targetDay);
-    const stamp = Date.now();
-    const copies = sourceRows.map((r, i) => computeTimeEntry({
-      ...r,
-      id: `dup-${stamp}-${i}`,
+    const { rows: copies, alreadyThere } = copyDays(source, timesheet.rows, {
       workDate: targetDay === "no-date" ? undefined : targetDay,
-      endDate:  targetDay === "no-date" ? undefined : targetDay,
       isHoliday: isHol,
       holidayMultiplier: isHol ? effectiveHolidayMultiplier : null,
-      timeIn1: "", timeOut1: "", timeIn2: "", timeOut2: "",
-      mealBreak1Minutes: 0, mealBreak2Minutes: 0,
-      status: "planned",
-      invoiceLineId: null,
-      payrollRunId: null,
-      userId: null,
-      staffFinalized: false,
-      staffFinalizedAt: null,
-      payrollDailyRulesExempt: false,
-    }));
+    }, () => newRowId("dup"));
+    const n = source.length - alreadyThere.length;
+    if (n === 0) {
+      alert(`Everyone on ${sourceDay} is already on ${targetDay}.`);
+      return;
+    }
+    const skippedNote = alreadyThere.length > 0 ? ` ${alreadyThere.length} already there will be skipped.` : "";
+    if (!confirm(`Copy ${n} ${n === 1 ? "person" : "people"} from ${sourceDay} to ${targetDay}? Times start blank.${skippedNote}`)) return;
     persist({ ...timesheet, rows: [...timesheet.rows, ...copies] });
     // Force-expand the target day so the operator sees the freshly-copied
     // rows immediately.
@@ -1020,7 +1275,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
     const expandedDated = dayGroups
       .filter(([d]) => d !== "no-date" && !isDayCollapsed(d))
       .map(([d]) => d);
-    const datedDays = dayGroups.map(([d]) => d).filter((d) => d !== "no-date");
+    const datedDays = dayKeys.filter((d) => d !== "no-date");
     const seed = expandedDated[0] ?? datedDays[0] ?? new Date().toISOString().slice(0, 10);
     setAddCrewDate(seed);
     setAddCrewModalOpen(true);
@@ -1029,45 +1284,37 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
   // #92: mark / undo No Show on a Planned row. Plain Yes/No (round-3 review
   // call 15 — no reason box); a who/when line goes on the job's Notes
   // (interim audit, #108).
-  async function toggleNoShow(row: TimeEntry) {
+  async function toggleNoShow(d: PersonDay) {
     if (!timesheet) return;
-    const name = [row.firstName, row.lastName].filter(Boolean).join(" ") || "(unnamed)";
-    const marking = row.status === "planned";
-    if (!marking && row.status !== "no_show") return;
+    const { workDate } = d.main;
+    const name = personName(d.main);
+    const marking = dayStatus(d) === "planned";
+    if (!marking && dayStatus(d) !== "no_show") return;
     const question = marking
-      ? `Mark ${name} as a No Show on ${row.workDate ?? "(no date)"}?`
-      : `Undo No Show for ${name} on ${row.workDate ?? "(no date)"}? The row goes back to Planned.`;
+      ? `Mark ${name} as a No Show on ${workDate ?? "(no date)"}?`
+      : `Undo No Show for ${name} on ${workDate ?? "(no date)"}? They go back to Planned.`;
     if (!confirm(question)) return;
-    const nextStatus = marking ? "no_show" : "planned";
-    persist({ ...timesheet, rows: timesheet.rows.map((r) => r.id === row.id ? { ...r, status: nextStatus } : r) });
+    saveDay(d.main.id, { day: editShared(d, { status: marking ? "no_show" : "planned" }), removedId: null });
     if (pickerKind === "job") {
-      const text = `${marking ? "No Show" : "Undo No Show"} — ${name}, ${row.workDate ?? "(no date)"}`;
+      const text = `${marking ? "No Show" : "Undo No Show"} — ${name}, ${workDate ?? "(no date)"}`;
       const failure = await appendJobAuditLine(pickerKey, text);
       if (failure) alert(`Status changed, but the note on the job could not be written (${failure}).`);
     }
   }
 
-  function removeRow(id: string) {
-    if (!timesheet) return;
-    // Confirm — the entry is removed from the timesheet and persisted away on
-    // the next save. If the entry has already been billed onto an invoice
-    // line, the invoice_line_id pointer will go stale and the entry will
-    // re-appear available on a future "Overwrite from Timesheets" run.
-    if (!confirm("Delete this timesheet row? This permanently removes the entry.")) return;
-    persist({ ...timesheet, rows: timesheet.rows.filter((r) => r.id !== id) });
-    // Hard-delete from the DB — persist() only re-upserts the survivors, so
-    // without this the row reappears on reload. deleteTimesheetEntries refuses
-    // approved / invoice-bound / payroll-locked rows; if this one is refused,
-    // tell the operator why and reload so it reappears (not silently gone).
-    void deleteTimesheetEntries([id]).then((res) => {
-      if (res.error || res.skipped.length > 0) {
-        const why = res.skipped[0]?.reason;
-        alert(why
-          ? `Can't delete: this entry is ${why}. Unlock it (or void/supersede the invoice) first. It will reappear on reload.`
-          : "This row could not be deleted from the database and will reappear on reload.");
-        setRefreshKey((k) => k + 1);
-      }
-    });
+  /** Take people off the sheet, both lines. persist() only saves who's left, so
+   *  the rows are also deleted from the database, which refuses approved /
+   *  invoice-bound / payroll-locked ones. */
+  function removePeople(people: PersonDay[]): Promise<void> {
+    if (!timesheet || people.length === 0) return Promise.resolve();
+    const ids = people.flatMap(entriesOf).map((r) => r.id);
+    const gone = new Set(ids);
+    persist({ ...timesheet, rows: timesheet.rows.filter((r) => !gone.has(r.id)) });
+    return deleteTimesheetEntries(ids).then(reportFailedDelete);
+  }
+  function removePerson(d: PersonDay) {
+    if (!confirm(`Delete ${personName(d.main)} from ${d.main.workDate ?? "this day"}? This permanently removes the entry.`)) return;
+    void removePeople([d]);
   }
 
   async function handleApprove(entry: import("@/lib/store/types").TimeEntry) {
@@ -1109,10 +1356,10 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
     setPendingEntries((prev) => prev.filter((e) => e.id !== entryId));
   }
 
-  // ─── Bulk row actions (admin only) ─────────────────────────────────────────
-  // All three operate on the in-memory timesheet rows whose id is in
-  // selectedIds. Approve/Reject mirror the single-row handlers; Delete is
-  // a single in-memory filter call followed by persist.
+  // ─── Bulk actions (admin only) ─────────────────────────────────────────────
+  // All of them act on the ticked PEOPLE the filter is showing. Approve and
+  // reject touch only the halves that were worked (workedEntries), so a second
+  // shift nobody worked stays Planned instead of becoming an approved zero.
   function toggleRowSelected(id: string) {
     setSelectedIds((prev) => {
       const next = new Set(prev);
@@ -1120,64 +1367,52 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
       return next;
     });
   }
+  const allShownSelected = visiblePeople.length > 0 && visiblePeople.every((d) => selectedIds.has(d.main.id));
   function toggleAllRowsSelected() {
-    if (!timesheet) return;
-    const all = new Set(timesheet.rows.map((r) => r.id));
-    const allSelected = timesheet.rows.length > 0 && timesheet.rows.every((r) => selectedIds.has(r.id));
-    setSelectedIds(allSelected ? new Set() : all);
+    setSelectedIds(allShownSelected ? new Set() : new Set(visiblePeople.map((d) => d.main.id)));
   }
+  const selectedPeople = useMemo(() => visiblePeople.filter((d) => selectedIds.has(d.main.id)), [visiblePeople, selectedIds]);
+  const notWorked = (d: PersonDay) => dayStatus(d) === "planned" || dayStatus(d) === "no_show";
+  const invoiced = (d: PersonDay) => entriesOf(d).some((r) => r.invoiceLineId);
+  const canApprove = (d: PersonDay) => !!d.main.employeeKey && dayStatus(d) !== "approved" && !notWorked(d);
+  // #92: never reject someone who wasn't there — nobody worked it.
+  const canReject  = (d: PersonDay) => !!d.main.employeeKey && dayStatus(d) !== "rejected" && !notWorked(d) && !invoiced(d);
+  const canUnlock  = (d: PersonDay) => dayLocked(d) && !invoiced(d);
+  const people = (k: number) => `${k} ${k === 1 ? "person" : "people"}`;
+  const nameList = (ds: PersonDay[], note?: (d: PersonDay) => string) =>
+    ds.slice(0, 5).map((d) => `  • ${personName(d.main)} ${d.main.workDate ?? ""}${note ? ` (${note(d)})` : ""}`).join("\n")
+    + (ds.length > 5 ? `\n  …and ${ds.length - 5} more` : "");
+
+  async function setStatusFor(ids: Set<string>, status: string, write: (id: string) => Promise<void>) {
+    if (!timesheet) return;
+    for (const id of ids) {
+      try { await write(id); }
+      catch (e) { console.error(`[timekeeping] batch ${status} row failed:`, id, e); }
+    }
+    persist({ ...timesheet, rows: timesheet.rows.map((r) => ids.has(r.id) ? { ...r, status } : r) });
+    setSelectedIds(new Set());
+  }
+
   async function handleApproveSelected() {
     if (!timesheet) return;
-    const eligible = timesheet.rows.filter((r) => selectedIds.has(r.id) && r.status !== "approved" && r.employeeKey);
-    if (eligible.length === 0) return;
-    // Block approval when specialty_id is missing — but only for positions
-    // that actually have specialties defined in the master. Positions with
-    // no specialty choices pass through. Also block when shift_id is missing
-    // if the job has shifts defined.
-    const missingSpec  = eligible.filter((r) => requiresSpecialty(r.positionId) && !r.specialtyId);
-    const missingShift = eligible.filter((r) => shiftRequired && !r.shiftId);
-    // #54: a 'planned' row has no time recorded — there is nothing to approve.
-    // promoteWorkedStatus() clears this the moment anyone punches or types.
-    const stillPlanned = eligible.filter((r) => r.status === "planned" || r.status === "no_show");
-    const targets      = eligible.filter((r) =>
-      !(requiresSpecialty(r.positionId) && !r.specialtyId)
-      && !(shiftRequired && !r.shiftId)
-      && r.status !== "planned"
-      && r.status !== "no_show"
-    );
-    if (missingSpec.length > 0 || missingShift.length > 0 || stillPlanned.length > 0) {
-      const reasons: string[] = [];
-      if (stillPlanned.length > 0) {
-        const list = stillPlanned.slice(0, 5)
-          .map((r) => `  • ${r.firstName ?? ""} ${r.lastName ?? ""} ${r.workDate ?? ""}`)
-          .join("\n");
-        reasons.push(
-          `${stillPlanned.length} row${stillPlanned.length === 1 ? " is" : "s are"} still Planned ` +
-          `(scheduled, no time recorded yet):\n${list}${stillPlanned.length > 5 ? "\n  ..." : ""}`
-        );
-      }
-      if (missingSpec.length > 0) {
-        const list = missingSpec.slice(0, 5)
-          .map((r) => `  • ${r.firstName ?? ""} ${r.lastName ?? ""} ${r.workDate ?? ""} (${r.position ?? "?"})`)
-          .join("\n");
-        const more = missingSpec.length > 5 ? `\n  …and ${missingSpec.length - 5} more` : "";
-        reasons.push(
-          `${missingSpec.length} entr${missingSpec.length === 1 ? "y is" : "ies are"} missing a Specialty:\n${list}${more}`
-        );
-      }
-      if (missingShift.length > 0) {
-        const list = missingShift.slice(0, 5)
-          .map((r) => `  • ${r.firstName ?? ""} ${r.lastName ?? ""} ${r.workDate ?? ""} (${r.position ?? "?"})`)
-          .join("\n");
-        const more = missingShift.length > 5 ? `\n  …and ${missingShift.length - 5} more` : "";
-        reasons.push(
-          `${missingShift.length} entr${missingShift.length === 1 ? "y is" : "ies are"} missing a Shift:\n${list}${more}`
-        );
-      }
-      const msg =
-        `These entries won't be approved:\n\n${reasons.join("\n\n")}\n\n` +
+    const chosen = selectedPeople.filter((d) => d.main.employeeKey && dayStatus(d) !== "approved");
+    if (chosen.length === 0) return;
+    // Payroll resolves pay by (job, specialty) and groups its daily rules by
+    // shift, so a worked half missing either can't be approved. Positions with
+    // no specialties in the master pass through.
+    const gaps = (d: PersonDay) => Array.from(new Set(workedEntries(d).flatMap((r) =>
+      missingRole(r).filter((g) => g !== "position"))));
+    const stillPlanned = chosen.filter(notWorked);          // #54: no time, nothing to approve
+    const incomplete = chosen.filter((d) => !notWorked(d) && gaps(d).length > 0);
+    const targets = chosen.filter((d) => !notWorked(d) && gaps(d).length === 0);
+    if (stillPlanned.length > 0 || incomplete.length > 0) {
+      const reasons = [
+        stillPlanned.length > 0 ? `${people(stillPlanned.length)} still Planned or No Show (no time recorded):\n${nameList(stillPlanned)}` : "",
+        incomplete.length > 0 ? `${people(incomplete.length)} missing a specialty or shift:\n${nameList(incomplete, (d) => gaps(d).join(", "))}` : "",
+      ].filter(Boolean);
+      const msg = `These won't be approved:\n\n${reasons.join("\n\n")}\n\n` +
         (targets.length > 0
-          ? `Approve the remaining ${targets.length} entr${targets.length === 1 ? "y" : "ies"}?`
+          ? `Approve the other ${people(targets.length)}?`
           : `Record the time and fill in the missing fields first, then approve.`);
       if (targets.length === 0) { alert(msg); return; }
       if (!confirm(msg)) return;
@@ -1185,144 +1420,69 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
     if (targets.length === 0) return;
     setBusyBatch("approve");
     try {
-      for (const r of targets) {
-        try { await setEntryApproved(r.id); }
-        catch (e) { console.error("[timekeeping] batch approve row failed:", r.id, e); }
-      }
-      const ids = new Set(targets.map((r) => r.id));
-      persist({ ...timesheet, rows: timesheet.rows.map((r) => ids.has(r.id) ? { ...r, status: "approved" } : r) });
-      setSelectedIds(new Set());
+      await setStatusFor(new Set(targets.flatMap(workedEntries).filter((r) => r.status !== "approved").map((r) => r.id)), "approved", setEntryApproved);
     } finally { setBusyBatch(null); }
   }
   async function handleRejectSelected() {
     if (!timesheet) return;
-    // Approved-AND-invoice-bound rows can't be re-rejected (DB trigger blocks
-    // the status change). Filter them out and warn if any were skipped.
-    // #92: never reject a 'planned' row — nobody has worked it, so there is
-    // nothing to reject. A no-show is its own (not yet built) status.
-    const eligible = timesheet.rows.filter((r) => selectedIds.has(r.id) && r.status !== "rejected" && r.status !== "planned" && r.status !== "no_show" && r.employeeKey);
-    const lockedByInvoice = eligible.filter((r) => r.status === "approved" && r.invoiceLineId);
-    const targets = eligible.filter((r) => !(r.status === "approved" && r.invoiceLineId));
+    // Invoice-bound rows can't change status (DB trigger). Skip and say so.
+    const billed = selectedPeople.filter((d) => invoiced(d) && !notWorked(d));
+    const targets = selectedPeople.filter(canReject);
     if (targets.length === 0) return;
-    const lockedNote = lockedByInvoice.length > 0
-      ? `\n\n${lockedByInvoice.length} invoice-bound entr${lockedByInvoice.length === 1 ? "y will" : "ies will"} be skipped (unlink from invoice first).`
-      : "";
-    if (!confirm(`Reject ${targets.length} timesheet ${targets.length === 1 ? "entry" : "entries"}?${lockedNote}`)) return;
+    const lockedNote = billed.length > 0 ? `\n\n${people(billed.length)} already invoiced will be skipped (unlink from the invoice first).` : "";
+    if (!confirm(`Reject ${people(targets.length)}?${lockedNote}`)) return;
     setBusyBatch("reject");
     try {
-      for (const r of targets) {
-        try { await rejectStaffEntry(r.id); }
-        catch (e) { console.error("[timekeeping] batch reject row failed:", r.id, e); }
-      }
-      const ids = new Set(targets.map((r) => r.id));
-      persist({ ...timesheet, rows: timesheet.rows.map((r) => ids.has(r.id) ? { ...r, status: "rejected" } : r) });
-      setSelectedIds(new Set());
+      await setStatusFor(new Set(targets.flatMap(workedEntries).map((r) => r.id)), "rejected", rejectStaffEntry);
     } finally { setBusyBatch(null); }
   }
-  // Unlock approved rows back to 'submitted' so they can be edited. DB trigger
-  // permits this transition. Invoice-bound rows are excluded (super-frozen) —
-  // operator must unlink via the invoice draft editor first.
+  // Unlock approved rows back to 'submitted' so they can be edited. Invoice-bound
+  // ones are excluded — unlink them in the invoice draft first.
   async function handleUnlockSelected() {
     if (!timesheet) return;
-    const targets = timesheet.rows.filter((r) =>
-      selectedIds.has(r.id)
-      && r.status === "approved"
-      && !r.invoiceLineId
-    );
+    const targets = selectedPeople.filter(canUnlock);
     if (targets.length === 0) return;
-    if (!confirm(`Unlock ${targets.length} approved ${targets.length === 1 ? "entry" : "entries"} for edit? Each will move back to 'submitted' — the prior approval is lost.`)) return;
+    if (!confirm(`Unlock ${people(targets.length)} for edit? Each goes back to Pending — the prior approval is lost.`)) return;
     setBusyBatch("approve"); // reuse spinner state visually
     try {
-      for (const r of targets) {
-        try { await setEntrySubmitted(r.id); }
-        catch (e) { console.error("[timekeeping] batch unlock row failed:", r.id, e); }
-      }
-      const ids = new Set(targets.map((r) => r.id));
-      persist({ ...timesheet, rows: timesheet.rows.map((r) => ids.has(r.id) ? { ...r, status: "submitted" } : r) });
-      setSelectedIds(new Set());
+      await setStatusFor(new Set(targets.flatMap(entriesOf).filter((r) => r.status === "approved").map((r) => r.id)), "submitted", setEntrySubmitted);
     } finally { setBusyBatch(null); }
   }
-  // Per-action eligibility counts for the batch buttons. Each button label
-  // shows the actionable count (not the raw selection count) so the operator
-  // sees the truth about what a click will do. Buttons disable at 0.
-  //   approve: rows not already approved (and have an employee), never planned
-  //   reject:  rows not already rejected, never planned, NOT super-frozen by invoice binding
-  //   unlock:  approved rows that aren't invoice-bound
-  //   delete:  rows not approved (DB freeze blocks delete on approved) —
-  //            planned rows count here: deleting a mistaken row is legitimate
-  // #91: planned rows stay selectable in this grid (Delete needs them) but are
-  // excluded from the approve/reject counts so the labels match what happens.
-  const eligible = useMemo(() => {
-    if (!timesheet) return { approve: 0, reject: 0, unlock: 0, delete: 0, copy: 0 };
-    const sel = timesheet.rows.filter((r) => selectedIds.has(r.id));
-    return {
-      copy:    sel.filter(isCopyEligible).length,
-      approve: sel.filter((r) => r.status !== "approved" && r.status !== "planned" && r.status !== "no_show" && r.employeeKey).length,
-      reject:  sel.filter((r) => r.status !== "rejected" && r.status !== "planned" && r.status !== "no_show" && r.employeeKey && !(r.status === "approved" && r.invoiceLineId)).length,
-      unlock:  sel.filter((r) => r.status === "approved" && !r.invoiceLineId).length,
-      delete:  sel.filter((r) => r.status !== "approved").length,
-    };
-  }, [timesheet, selectedIds, shiftRequired]);
+  // Per-action counts for the batch buttons, so each label says what a click
+  // will do. Buttons disable at 0. #91: Planned people stay selectable here
+  // (Delete needs them) but never count for approve / reject.
+  const eligible = {
+    copy:    selectedPeople.filter(isCopyEligible).length,
+    approve: selectedPeople.filter(canApprove).length,
+    reject:  selectedPeople.filter(canReject).length,
+    unlock:  selectedPeople.filter(canUnlock).length,
+    delete:  selectedPeople.filter((d) => !dayLocked(d)).length,
+  };
   // Row selection: admins for the batch bar; everyone else only on a job
   // timesheet, where the bar offers just "Copy Planned N" (review call 15).
   const canSelectRows = !hideBillAlways || pickerKind === "job";
   function handleDeleteSelected() {
-    if (!timesheet) return;
-    const count = selectedIds.size;
-    if (count === 0) return;
-    // Approved rows are DB-frozen against DELETE; skip them and warn.
-    const approvedCount = timesheet.rows.filter((r) => selectedIds.has(r.id) && r.status === "approved").length;
-    const deletable = timesheet.rows.filter((r) => selectedIds.has(r.id) && r.status !== "approved");
+    if (!timesheet || selectedPeople.length === 0) return;
+    const deletable = selectedPeople.filter((d) => !dayLocked(d));
+    const locked = selectedPeople.length - deletable.length;
     if (deletable.length === 0) {
-      alert(`All ${count} selected ${count === 1 ? "entry is" : "entries are"} approved and cannot be deleted. Unlock them first.`);
+      alert("Everyone selected is approved and can't be deleted. Unlock them first.");
       return;
     }
-    const skippedNote = approvedCount > 0
-      ? `\n\n${approvedCount} approved entr${approvedCount === 1 ? "y" : "ies"} will be skipped (unlock first to delete).`
-      : "";
-    if (!confirm(`Delete ${deletable.length} timesheet row${deletable.length === 1 ? "" : "s"}? This permanently removes them.${skippedNote}`)) return;
-    const ids = new Set(deletable.map((r) => r.id));
-    persist({ ...timesheet, rows: timesheet.rows.filter((r) => !ids.has(r.id)) });
+    const skippedNote = locked > 0 ? `\n\n${people(locked)} approved will be skipped (unlock first to delete).` : "";
+    if (!confirm(`Delete ${people(deletable.length)} from the timesheet? This permanently removes them.${skippedNote}`)) return;
     setSelectedIds(new Set());
-    // Hard-delete from the DB — persist() only re-upserts the survivors, so
-    // without this the rows reappear on reload. The DB call refuses
-    // approved / invoice-bound / payroll-locked rows; report any that were
-    // refused and reload so they reappear rather than looking deleted.
-    void deleteTimesheetEntries([...ids]).then((res) => {
-      if (res.error) {
-        alert("Delete failed — the rows will reappear on reload.");
-        setRefreshKey((k) => k + 1);
-        return;
-      }
-      if (res.skipped.length > 0) {
-        const byReason = res.skipped.reduce<Record<string, number>>((m, s) => { m[s.reason] = (m[s.reason] ?? 0) + 1; return m; }, {});
-        alert(`Deleted ${res.deleted.length}. ${res.skipped.length} could not be deleted (`
-          + Object.entries(byReason).map(([r, n]) => `${n} ${r}`).join(", ")
-          + `) — unlock those first. They will reappear on reload.`);
-        setRefreshKey((k) => k + 1);
-      }
-    });
+    void removePeople(deletable);
   }
 
-  const totals = useMemo(() => {
-    const rows = timesheet?.rows || [];
-    return rows.reduce((acc, r) => {
-      acc.stdHours += r.stdHours; acc.otHours += r.otHours; acc.dtHours += r.dtHours;
-      acc.totalHours += r.totalHours; acc.billTotal += r.billTotal;
-      return acc;
-    }, { stdHours:0, otHours:0, dtHours:0, totalHours:0, billTotal:0 });
-  }, [timesheet]);
+  // What's on screen: with a filter on, the totals are for the people showing.
+  const totals = useMemo(() => visiblePeople.map(dayHours).reduce((acc, h) => {
+    acc.stdHours += h.stdHours; acc.otHours += h.otHours; acc.dtHours += h.dtHours;
+    acc.totalHours += h.totalHours; acc.billTotal += h.billTotal;
+    return acc;
+  }, { stdHours:0, otHours:0, dtHours:0, totalHours:0, billTotal:0 }), [visiblePeople]);
 
-  // Unique dates touched by any row (workDate + endDate covers cross-midnight
-   // shifts), oldest first. Used by the day filter.
-  const availableDays = useMemo(() => {
-    const set = new Set<string>();
-    for (const r of timesheet?.rows ?? []) {
-      if (r.workDate) set.add(r.workDate);
-      if (r.endDate)  set.add(r.endDate);
-    }
-    return Array.from(set).sort();
-  }, [timesheet]);
+  const availableDays = useMemo(() => dayKeys.filter((d) => d !== "no-date"), [dayKeys]);
 
   // (allRows is declared earlier — used by both day grouping and the table render.)
 
@@ -1456,8 +1616,9 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
               // 525 rows) and Chrome would error with "Print preview failed".
               const prevOverrides = new Map(collapsedOverrides);
               const expanded = new Map<string, boolean>();
-              for (const [d] of dayGroups) expanded.set(d, false);
+              for (const d of dayKeys) expanded.set(d, false);
               setExpandingDayKey("__all__");  // show overlay during prep
+              setPrinting(true);              // everyone prints, whatever the filter
               setCollapsedOverrides(expanded);
               requestAnimationFrame(() => requestAnimationFrame(() => {
                 // 2 RAFs guarantees React has committed; the 400ms settle
@@ -1471,7 +1632,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                     "Timesheet",
                     dayFilter !== "all" ? dayFilter : "All days",
                   ]);
-                  setTimeout(() => setCollapsedOverrides(prevOverrides), 1000);
+                  setTimeout(() => { setCollapsedOverrides(prevOverrides); setPrinting(false); }, 1000);
                 }, 400);
               }));
             }}>Download / Print PDF</button>
@@ -1501,7 +1662,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
           <button
             onClick={addCrewFromJob}
             disabled={!timesheet || addingCrew}
-            title="Seed one row per scheduled assignment from the Job Request → Assigned Crew tab. Actual times start blank — enter the times actually worked."
+            title="Add everyone on the job's Assigned Crew tab, one entry per person per day. Times start blank — enter the times actually worked."
           >
             {addingCrew ? "Loading…" : "Add Crew from Job"}
           </button>
@@ -1518,6 +1679,19 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
           {timesheet && timesheet.rows.length > 0 && (
             <>
               <span style={{ flex: 1 }} />
+              <input type="search" value={nameFilter} onChange={(e) => setNameFilter(e.target.value)}
+                placeholder="Find a name" aria-label="Find a name" className="input-tight" style={{ width: 150 }} />
+              <select value={positionFilter} onChange={(e) => setPositionFilter(e.target.value)}
+                aria-label="Show position" className="input-tight" style={{ width: "auto" }}>
+                <option value="">All positions</option>
+                {positionsInUse.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+              <select value={crewSort} onChange={(e) => changeCrewSort(parseCrewSort(e.target.value))}
+                aria-label="Sort crew" title="My order is the order you drag people into" className="input-tight" style={{ width: "auto" }}>
+                {(Object.keys(CREW_SORT_LABEL) as CrewSort[]).map((k) => (
+                  <option key={k} value={k}>{k === "mine" ? CREW_SORT_LABEL[k] : `Sort: ${CREW_SORT_LABEL[k]}`}</option>
+                ))}
+              </select>
               <button className="secondary" onClick={expandAll} style={{ fontSize: 12, padding: "4px 10px" }}>Expand all</button>
               <button className="secondary" onClick={collapseAll} style={{ fontSize: 12, padding: "4px 10px" }}>Collapse all</button>
             </>
@@ -1535,7 +1709,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                 className="secondary"
                 onClick={() => setCopyModal({ reason: "" })}
                 disabled={!!busyBatch || copyingPlanned || eligible.copy === 0}
-                title={eligible.copy === 0 ? "No selected rows can take planned times (already have times, approved, No Show, or missing position/specialty/shift)" : `Copy planned to ${eligible.copy} of ${selectedIds.size}`}
+                title={eligible.copy === 0 ? "No one selected can take planned times (already have times, approved, No Show, or missing position/specialty/shift)" : `Copy planned to ${eligible.copy} of ${selectedIds.size}`}
                 style={{ padding: "4px 12px", fontSize: 12 }}
               >
                 {copyingPlanned ? "Copying…" : `Copy Planned ${eligible.copy}`}
@@ -1545,7 +1719,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
             <button
               onClick={handleApproveSelected}
               disabled={!!busyBatch || eligible.approve === 0}
-              title={eligible.approve === 0 ? "No selected rows are eligible to approve" : `Approve ${eligible.approve} of ${selectedIds.size}`}
+              title={eligible.approve === 0 ? "No one selected can be approved" : `Approve ${eligible.approve} of ${selectedIds.size}`}
               style={{ padding: "4px 12px", fontSize: 12 }}
             >
               {busyBatch === "approve" ? "Approving…" : `Approve ${eligible.approve}`}
@@ -1554,7 +1728,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
               className="secondary"
               onClick={handleRejectSelected}
               disabled={!!busyBatch || eligible.reject === 0}
-              title={eligible.reject === 0 ? "No selected rows are eligible to reject (invoice-bound rows can't be rejected — unlink the invoice line first)" : `Reject ${eligible.reject} of ${selectedIds.size}`}
+              title={eligible.reject === 0 ? "No one selected can be rejected (if already invoiced, unlink the invoice line first)" : `Reject ${eligible.reject} of ${selectedIds.size}`}
               style={{ padding: "4px 12px", fontSize: 12, color: "#a00", borderColor: "#e0a0a0" }}
             >
               {busyBatch === "reject" ? "Rejecting…" : `Reject ${eligible.reject}`}
@@ -1563,7 +1737,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
               className="secondary"
               onClick={handleUnlockSelected}
               disabled={!!busyBatch || eligible.unlock === 0}
-              title={eligible.unlock === 0 ? "No approved+unbound rows selected" : `Unlock ${eligible.unlock} approved entr${eligible.unlock === 1 ? "y" : "ies"} for editing`}
+              title={eligible.unlock === 0 ? "No one selected is approved and not yet invoiced" : `Unlock ${people(eligible.unlock)} for editing`}
               style={{ padding: "4px 12px", fontSize: 12 }}
             >
               🔓 Unlock {eligible.unlock}
@@ -1572,7 +1746,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
               className="danger"
               onClick={handleDeleteSelected}
               disabled={!!busyBatch || eligible.delete === 0}
-              title={eligible.delete === 0 ? "All selected rows are approved (locked). Unlock first to delete." : `Delete ${eligible.delete} of ${selectedIds.size}`}
+              title={eligible.delete === 0 ? "Everyone selected is approved. Unlock first to delete." : `Delete ${eligible.delete} of ${selectedIds.size}`}
               style={{ padding: "4px 12px", fontSize: 12 }}
             >
               {busyBatch === "delete" ? "Deleting…" : `Delete ${eligible.delete}`}
@@ -1628,90 +1802,60 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
             <div style={{ overflowX: "auto" }}>
               {(() => {
                 const showBill = !hideBillAlways && !timesheet.hideBillColumns;
-                // Row-1 layout: Position | Name | Start | End | (phantom for
-                // hidden hour/rate cols). Each visible row-1 label spans exactly
-                // 2 row-2 cells so the right edge of End Date aligns with the
-                // right edge of Meal 2 in print (where hour cols are hidden).
-                // Row 2 has 12 cells without pay (Sig+3 times)x2 + 4 hidden hours,
-                // or 16 with pay (+ 4 hidden rate cells).
-                // Phase 3 (2026-05-26): split the old 2-cell "Position" header
-                // into Position + Specialty, each 1 cell wide. Total still 8.
-                const r1Spans = { pos: 1, spc: 1, emp: 2, start: 2, end: 2 };
-                const phantomSpan = showBill ? 8 : 4;
-                // Total table column count for the per-employee summary
-                // row's colSpan: 12 visible + 4 hidden hours + 4 hidden rate
-                // (if pay) + 1 action = 13 (no pay) or 17 (with pay).
-                const totalCols = (showBill ? 16 : 12) + 1;
+                // #125: everyone has the same two lines. Name, day totals and
+                // Status span both. Sign IN is on the printed sheet only (CSS),
+                // so it isn't counted in the on-screen widths below.
+                const leftCols = jobHasShifts ? 8 : 7;   // Name … Meal
+                const totalCols = leftCols + 4 + (showBill ? 4 : 0) + 1;
                 return (
               <table className="timesheet-grid line-table">
-                <colgroup>
-                  {/* Round-3 re-test #12: same widths as the Sign-In Sheet. */}
-                  <col style={{ width: "16%" }} />{/* Sign IN 1 */}
-                  <col style={{ width: "9%"  }} />{/* Time IN 1 */}
-                  <col style={{ width: "11%" }} />{/* Time OUT 1 */}
-                  <col style={{ width: "7%"  }} />{/* Meal 1 */}
-                  <col style={{ width: "16%" }} />{/* Sign IN 2 */}
-                  <col style={{ width: "9%"  }} />{/* Time IN 2 */}
-                  <col style={{ width: "11%" }} />{/* Time OUT 2 */}
-                  <col style={{ width: "21%" }} />{/* Meal 2 (absorbs remaining) */}
-                  <col className="col-hidden" />{/* STD HRS */}
-                  <col className="col-hidden" />{/* OT HRS */}
-                  <col className="col-hidden" />{/* DT HRS */}
-                  <col className="col-hidden" />{/* TOTAL HRS */}
-                  {showBill && <>
-                    <col className="col-hidden" />{/* STD BILL */}
-                    <col className="col-hidden" />{/* OT BILL */}
-                    <col className="col-hidden" />{/* DT BILL */}
-                    <col className="col-hidden" />{/* TOTAL BILL */}
-                  </>}
-                  <col className="col-hidden" />{/* Action */}
+                {/* Widths apply in print only — app/globals.css. */}
+                <colgroup className={jobHasShifts ? "has-shifts" : undefined}>
+                  <col className="c-name" /><col className="c-line" /><col className="c-pos" /><col className="c-spec" />
+                  {jobHasShifts && <col className="c-shift" />}
+                  <col className="c-sign" /><col className="c-in" /><col className="c-out" /><col className="c-meal" />
+                  {Array.from({ length: showBill ? 9 : 5 }, (_, i) => <col key={i} className="col-hidden" />)}
                 </colgroup>
                 <thead>
                   <tr>
-                    <th colSpan={r1Spans.emp}>Name</th>
-                    <th colSpan={r1Spans.pos}>Position</th>
-                    <th colSpan={r1Spans.spc}>Specialty</th>
-                    <th colSpan={r1Spans.start}>Start Date</th>
-                    <th colSpan={r1Spans.end}>End Date</th>
-                    <th colSpan={phantomSpan}>{jobHasShifts ? "Shift" : ""}</th>
-                    <th rowSpan={2} className="hide-print" style={{ minWidth: 90 }}>
-                      {canSelectRows && timesheet.rows.length > 0 && (() => {
-                        const allSel = timesheet.rows.every((r) => selectedIds.has(r.id));
-                        const someSel = !allSel && timesheet.rows.some((r) => selectedIds.has(r.id));
-                        return (
-                          <input
-                            type="checkbox"
-                            aria-label="Select all rows"
-                            checked={allSel}
-                            ref={(el) => { if (el) el.indeterminate = someSel; }}
-                            onChange={toggleAllRowsSelected}
-                            style={{ marginRight: 6 }}
-                          />
-                        );
-                      })()}
-                      Status
+                    <th>
+                      {canSelectRows && allPeople.length > 0 && (
+                        <input
+                          type="checkbox"
+                          aria-label={filterOn ? "Select everyone showing" : "Select everyone"}
+                          checked={allShownSelected}
+                          ref={(el) => { if (el) el.indeterminate = !allShownSelected && selectedPeople.length > 0; }}
+                          onChange={toggleAllRowsSelected}
+                          style={{ marginRight: 8 }}
+                        />
+                      )}
+                      Name
                     </th>
-                  </tr>
-                  <tr>
-                    <th className="sig-box-th">Sign IN 1</th>
-                    <th>Time IN 1</th><th>Time OUT 1</th><th>Meal 1</th>
-                    <th className="sig-box-th">Sign IN 2</th>
-                    <th>Time IN 2</th><th>Time OUT 2</th><th>Meal 2</th>
-                    <th className="hide-print">STD HRS</th>
-                    <th className="hide-print">OT HRS</th>
-                    <th className="hide-print">DT HRS</th>
-                    <th className="hide-print">TOTAL HRS</th>
+                    <th aria-label="Line"></th>
+                    <th>Position</th>
+                    <th>Specialty</th>
+                    {jobHasShifts && <th>Shift</th>}
+                    <th className="sig-box-th">Sign IN</th>
+                    <th>In</th><th>Out</th><th>Meal</th>
+                    <th className="hide-print">STD</th>
+                    <th className="hide-print">OT</th>
+                    <th className="hide-print">DT</th>
+                    <th className="hide-print">Total</th>
                     {showBill ? <>
                       <th className="hide-print" title="Billing rate (not pay). Pay lives on the Payroll screen.">STD BILL</th>
                       <th className="hide-print" title="Billing rate (not pay). Pay lives on the Payroll screen.">OT BILL</th>
                       <th className="hide-print" title="Billing rate (not pay). Pay lives on the Payroll screen.">DT BILL</th>
                       <th className="hide-print" title="Billing total = hours × billing rates. Pay total lives on the Payroll screen.">TOTAL BILL</th>
                     </> : null}
+                    <th className="hide-print">Status</th>
                   </tr>
                 </thead>
-                {dayGroups.map(([day, dayRows], dayGroupIdx) => {
+                {filterOn && visiblePeople.length === 0 && (
+                  <tbody><tr><td colSpan={totalCols} className="muted" style={{ textAlign: "center" }}>No one matches.</td></tr></tbody>
+                )}
+                {dayGroups.map(([day, dayPeople], dayGroupIdx) => {
                   const isCollapsed = isDayCollapsed(day);
-                  const prevDayKey = dayGroupIdx > 0 ? dayGroups[dayGroupIdx - 1][0] : null;
+                  const prevDayKey = dayKeys[dayKeys.indexOf(day) - 1] ?? null;
                   const dayLabel = day === "no-date"
                     ? "(no date)"
                     : (() => {
@@ -1719,15 +1863,16 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                         const wd = d.toLocaleDateString(undefined, { weekday: "short" });
                         return `${wd} ${day}`;
                       })();
-                  const statusMix = dayRows.reduce((acc, r) => {
-                    acc[r.status] = (acc[r.status] || 0) + 1;
+                  const statusMix = dayPeople.reduce((acc, d) => {
+                    const st = dayStatus(d) ?? "submitted";
+                    acc[st] = (acc[st] || 0) + 1;
                     return acc;
                   }, {} as Record<string, number>);
                   // Phase 4: day is "holiday" if the planner flagged its
                   // job_request_days row OR every entry on the day has
                   // isHoliday=true (handles legacy + manually-set rows).
                   const dayIsHoliday = (day !== "no-date" && holidayDateSet.has(day))
-                    || (dayRows.length > 0 && dayRows.every((r) => !!r.isHoliday));
+                    || (dayPeople.length > 0 && dayPeople.every((d) => !!d.main.isHoliday));
                   return (
                   <Fragment key={day}>
                     {/* Print page break — fires before every day except the
@@ -1740,7 +1885,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                     {dayGroupIdx > 0 && (
                       <tbody className="print-pagebreak" data-day={day}>
                         <tr className="print-pagebreak">
-                          <td colSpan={totalCols}></td>
+                          <td></td>
                         </tr>
                       </tbody>
                     )}
@@ -1761,7 +1906,9 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                               </span>
                             )}
                             <span style={{ fontSize: 12, opacity: 0.85 }}>
-                              · {dayRows.length} crew member{dayRows.length === 1 ? "" : "s"}
+                              · {filterOn
+                                ? `${dayPeople.length} of ${headcountByDay.get(day)} crew`
+                                : `${dayPeople.length} crew member${dayPeople.length === 1 ? "" : "s"}`}
                             </span>
                             <span style={{ fontSize: 12, opacity: 0.85 }}>
                               {statusMix.planned ? `· ${statusMix.planned} planned ` : ""}
@@ -1776,7 +1923,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                                   type="button"
                                   className="hide-print"
                                   onClick={(e) => { e.stopPropagation(); duplicateDay(prevDayKey, day); }}
-                                  title={`Copy entries from ${prevDayKey} to ${day}`}
+                                  title={`Copy everyone from ${prevDayKey} to ${day}`}
                                   style={{
                                     fontSize: 11,
                                     padding: "3px 10px",
@@ -1788,12 +1935,12 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                                   }}
                                 >Copy ↑ prev day</button>
                               )}
-                              {day !== "no-date" && dayRows.length > 0 && (
+                              {day !== "no-date" && dayPeople.length > 0 && (
                                 <button
                                   type="button"
                                   className="hide-print"
                                   onClick={(e) => { e.stopPropagation(); copyDayToNewDate(day); }}
-                                  title="Copy this day's entries to a new date"
+                                  title="Copy this day's crew to a new date"
                                   style={{
                                     fontSize: 11,
                                     padding: "3px 10px",
@@ -1810,475 +1957,290 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                         </td>
                       </tr>
                     </tbody>
-                    {!isCollapsed && dayRows.map((row, dayIdx) => {
-                    // #90: the "Staff time" filter was removed — kiosk and office
-                    // rows are never staff-finalized, so it misled. Every row shows.
-                    const idx = rowIndexById.get(row.id) ?? 0;
-                    const band = `line-band-${idx % 4}`;
-                    const unlinked = !row.employeeKey;
-                    // Freeze guard: while status='approved' the DB rejects content
-                    // changes. Mirror that in the UI so inputs are disabled instead
-                    // of silently no-oping on save. Invoice-bound rows are double
-                    // locked (also can't be un-approved) — visually the same here.
-                    const isLocked = row.status === "approved";
-                    const lockedClass = isLocked ? " line-locked" : "";
-                    // #106: no time without a role — a complete lock, including
-                    // rows that already carry time (John, 2026-09-14: prod has
-                    // only old rows in that state, none current).
-                    const roleGaps = isLocked ? [] : missingRole(row);
-                    const timeBlocked = roleGaps.length > 0;
-                    return (
-                    <tbody key={row.id} className={`line-employee ${isCollapsed ? "is-collapsed-day" : ""}`} data-day={row.workDate || "no-date"}>
-                    <tr className={`line-row ${band}${unlinked ? " line-unlinked" : ""}${lockedClass}`} style={isLocked ? { opacity: 0.85 } : undefined}>
-                      <td colSpan={r1Spans.emp}>
-                        <span className="record-id" title="Timesheet entry id">{row.id}</span>
-                        {isLocked ? (
-                          <div style={{ fontSize: 13, fontWeight: 600 }}>
-                            {[row.firstName, row.lastName].filter(Boolean).join(" ") || row.email || "(unnamed)"}
-                          </div>
-                        ) : (
+                    {!isCollapsed && dayPeople.map((d, i) => {
+                      const { main, linked } = d;
+                      const two = lineTwoEntry(d);
+                      const name = personName(main);
+                      const status = dayStatus(d);
+                      const hours = dayHours(d);
+                      const times = dayTimes(d);
+                      const [, out1Next, in2Next, out2Next] = nextDayFlags(times.timeIn1, times.timeOut1, times.timeIn2, times.timeOut2);
+                      // An approved row can't change (the database refuses), so
+                      // who, when and what are fixed once either half is approved.
+                      const locked = dayLocked(d);
+                      const lockTitle = locked ? "Approved — unlock to change" : undefined;
+                      const billed = entriesOf(d).some((r) => r.invoiceLineId);
+                      const band = `line-band-${i % 4}`;
+                      const rowClass = `${band}${locked ? " line-locked" : ""}`;
+
+                      // Position / specialty / shift cells. Line 2 shows line 1's
+                      // until one is changed, and can't be blank — picking line
+                      // 1's again puts it back.
+                      const roleCells = (line: 1 | 2) => {
+                        const r = line === 1 ? main : two;
+                        const off = locked || (line === 2 && (!!main.userId || missingRole(main).length > 0));
+                        const follows = (same: boolean) => line === 2 && same;
+                        const tip = lockTitle ?? (line === 2 ? (off ? undefined : "Same as line 1 unless you change it") : undefined);
+                        const needsSpec = requiresSpecialty(r.positionId);
+                        return (
                           <>
-                            <span className="print-time" style={{ fontSize: 13, fontWeight: 600 }}>
-                              {[row.firstName, row.lastName].filter(Boolean).join(" ") || row.email || "(unnamed)"}
-                            </span>
-                            <div className="hide-print">
-                            <LazyEmployeePicker
-                              employeeKey={row.employeeKey}
-                              displayName={[row.firstName, row.lastName].filter(Boolean).join(" ") || undefined}
-                              fallbackName={!row.employeeKey ? ([row.firstName, row.lastName].filter(Boolean).join(" ") || undefined) : undefined}
-                              onSelect={(emp) => updateRow(row.id, {
-                                employeeKey: emp.employeeKey,
-                                firstName: emp.firstName || emp.fullName.split(" ")[0] || "",
-                                lastName: emp.lastName || emp.fullName.split(" ").slice(1).join(" ") || "",
-                                phone: emp.phone || "",
-                                email: emp.email || "",
-                                // #88: swapping the person on a planned row (a no-show's
-                                // replacement) must not push it into the approval queue —
-                                // it stays planned until time is recorded.
-                                status: row.status === "approved" || row.status === "planned" ? row.status : "submitted",
-                              })}
-                              onCreateInline={async (typedName) => {
-                                // Add to employee master on the fly so the
-                                // person becomes searchable for future rows
-                                // and the timesheet entry has a real FK to
-                                // hang payroll / assignments off of.
-                                const parts = typedName.trim().split(/\s+/);
-                                const firstName = parts[0] ?? "";
-                                const lastName  = parts.slice(1).join(" ");
-                                const fullName  = [firstName, lastName].filter(Boolean).join(" ") || typedName.trim();
-                                const newEmployee: EmployeeRecord = {
-                                  employeeKey: `emp-${Date.now()}`,
-                                  fullName,
-                                  firstName,
-                                  lastName,
-                                  type: "contractor",  // default; user can change in Maintenance
-                                  // Auto-stamp hire date with today so HR's
-                                  // onboarding backlog catches this person
-                                  // without coordinator action.
-                                  hireDate: new Date().toISOString().slice(0, 10),
-                                };
-                                // Await the employee insert before the picker
-                                // links the row — the timesheet_entries upsert
-                                // carries an FK on employee_key, and racing it
-                                // rolled back whole autosave batches.
-                                const { error } = await upsertEmployee(newEmployee);
-                                if (error) throw error;
-                                setRefreshKey((k) => k + 1);
-                                // Hand the same record back to EmployeePicker as
-                                // a PickerEmployee — it'll call onSelect with it
-                                // and push it into the module-level cache so
-                                // other pickers on the page see it immediately.
-                                const picked: PickerEmployee = {
-                                  employeeKey: newEmployee.employeeKey,
-                                  fullName,
-                                  firstName,
-                                  lastName,
-                                  email: "",
-                                  phone: "",
-                                };
-                                pushEmployeeIntoCache(picked);
-                                return picked;
-                              }}
-                            />
-                            {unlinked ? <div className="unlinked-hint">⚠ Link an employee to enable this row</div> : null}
-                            <PayrollReadinessFlag employeeKey={row.employeeKey} />
-                            </div>
+                            <td className="c-line">{line}</td>
+                            <td>
+                              <LazyPick ariaLabel={`Position, line ${line}, ${name}`}
+                                value={r.positionId || ""}
+                                text={positionNameById.get(r.positionId || "") || (r.position && !r.positionId ? `${r.position} (legacy)` : "")}
+                                options={allPositions}
+                                blank={line === 1 ? "— pick —" : undefined}
+                                disabled={off} title={tip}
+                                missing={line === 1 && !r.positionId && !locked}
+                                follows={follows((two.positionId || null) === (main.positionId || null))}
+                                onChange={(v) => {
+                                  const positionId = v || null;
+                                  // Keep the specialty only if it belongs to the new
+                                  // position. Line 2 back on line 1's position takes
+                                  // line 1's specialty too.
+                                  const keep = r.specialtyId && allSpecialties.some((sp) => sp.id === r.specialtyId && sp.positionId === positionId);
+                                  setRole(d, line, {
+                                    positionId,
+                                    position: (positionId && positionNameById.get(positionId)) || r.position,
+                                    specialtyId: line === 2 && positionId === main.positionId ? main.specialtyId : keep ? r.specialtyId : null,
+                                  });
+                                }} />
+                            </td>
+                            <td>
+                              <LazyPick ariaLabel={`Specialty, line ${line}, ${name}`}
+                                value={r.specialtyId || ""}
+                                text={specialtyNameById.get(r.specialtyId || "") || ""}
+                                options={specialtiesFor(r.positionId)}
+                                blank={!r.positionId ? "—" : needsSpec ? "— required —" : "— n/a —"}
+                                disabled={off || !needsSpec}
+                                title={tip ?? (!r.positionId ? "Pick a position first" : undefined)}
+                                missing={needsSpec && !r.specialtyId && !locked}
+                                follows={follows((two.positionId || null) === (main.positionId || null) && (two.specialtyId || null) === (main.specialtyId || null))}
+                                onChange={(v) => setRole(d, line, { specialtyId: v || null })} />
+                            </td>
+                            {jobHasShifts && (
+                              <td>
+                                <LazyPick ariaLabel={`Shift, line ${line}, ${name}`}
+                                  value={r.shiftId || ""}
+                                  text={shiftLabelById.get(r.shiftId || "") || ""}
+                                  options={Array.from(shiftLabelById, ([id, label]) => ({ id, name: label }))}
+                                  blank={line === 1 ? (shiftRequired ? "— required —" : "—") : undefined}
+                                  disabled={off} title={tip}
+                                  missing={shiftRequired && !r.shiftId && !locked}
+                                  follows={follows((two.shiftId || null) === (main.shiftId || null))}
+                                  onChange={(v) => setRole(d, line, { shiftId: v || null })} />
+                              </td>
+                            )}
                           </>
-                        )}
-                      </td>
-                      {/* Position cell — Phase 3: drives positionId; legacy
-                          text `position` is kept in sync for back-compat. */}
-                      <td colSpan={r1Spans.pos}>
-                        <select
-                          className="input-tight"
-                          value={row.positionId || ""}
-                          disabled={isLocked}
-                          onChange={(e) => {
-                            const newPosId = e.target.value || null;
-                            const newPosName = newPosId ? (positionNameById.get(newPosId) || "") : "";
-                            // If the current specialty doesn't belong to the new
-                            // position, clear it so the cascading constraint holds.
-                            const validSpc = row.specialtyId
-                              && allSpecialties.some((s) => s.id === row.specialtyId && s.positionId === newPosId);
-                            updateRow(row.id, {
-                              positionId: newPosId,
-                              position: newPosName || row.position,
-                              specialtyId: validSpc ? row.specialtyId : null,
-                            });
-                          }}
-                        >
-                          <option value="">{row.position && !row.positionId ? `${row.position} (legacy)` : "— pick —"}</option>
-                          {allPositions.map((p) => (
-                            <option key={p.id} value={p.id}>{p.name}</option>
-                          ))}
-                        </select>
-                        <span className="print-time">{positionNameById.get(row.positionId || "") || row.position || ""}</span>
-                      </td>
-                      {/* Specialty cell — Phase 3: filtered by current positionId.
-                          Disabled when no position is set yet. */}
-                      <td colSpan={r1Spans.spc}>
-                        <select
-                          className="input-tight"
-                          value={row.specialtyId || ""}
-                          disabled={isLocked || !row.positionId || !requiresSpecialty(row.positionId)}
-                          onChange={(e) => updateRow(row.id, { specialtyId: e.target.value || null })}
-                          title={
-                            !row.positionId
-                              ? "Pick a position first"
-                              : !requiresSpecialty(row.positionId)
-                                ? "This position has no specialty choices in the master"
-                                : !row.specialtyId
-                                  ? "Specialty is required to approve — pick the specific role (payroll uses it to look up pay rate)"
-                                  : ""
-                          }
-                          required={requiresSpecialty(row.positionId)}
-                          style={
-                            requiresSpecialty(row.positionId) && !row.specialtyId && !isLocked
-                              ? { background: "#fff4d6", borderColor: "#e0c070" }
-                              : undefined
-                          }
-                        >
-                          <option value="">
-                            {!row.positionId
-                              ? "—"
-                              : !requiresSpecialty(row.positionId)
-                                ? "— n/a —"
-                                : "— required —"}
-                          </option>
-                          {specialtiesFor(row.positionId).map((s) => (
-                            <option key={s.id} value={s.id}>{s.name}</option>
-                          ))}
-                        </select>
-                        <span className="print-time">{specialtyNameById.get(row.specialtyId || "") || ""}</span>
-                      </td>
-                      <td colSpan={r1Spans.start}>
-                        <input
-                          type="date"
-                          className="input-tight"
-                          disabled={isLocked}
-                          value={row.workDate ?? ""}
-                          onChange={(e) => {
-                            const d = e.target.value;
-                            // Phase 4: auto-flip isHoliday when the new date is
-                            // flagged on the job. Honors prior manual override:
-                            // if the operator deliberately unchecked the holiday
-                            // box on a flagged day, we don't re-flip on date change.
-                            // (Heuristic: only auto-set if isHoliday is currently
-                            // false AND the new date is in the holiday set; we
-                            // intentionally don't auto-clear when moving off.)
-                            const patch: Partial<TimeEntry> = {
-                              workDate: d,
-                              endDate: row.endDate || d,
-                            };
-                            if (d && holidayDateSet.has(d) && !row.isHoliday) {
-                              patch.isHoliday = true;
-                              patch.holidayMultiplier = effectiveHolidayMultiplier;
-                            }
-                            updateRow(row.id, patch);
-                          }}
-                        />
-                        <span className="print-time">{row.workDate || ""}</span>
-                      </td>
-                      <td colSpan={r1Spans.end}>
-                        <input type="date" className="input-tight" disabled={isLocked} value={row.endDate ?? ""} onChange={(e)=>updateRow(row.id, { endDate: e.target.value })} />
-                        <span className="print-time">{row.endDate || ""}</span>
-                        {(() => {
-                          const in1 = parseMinutes(row.timeIn1 ?? "");
-                          const out1 = parseMinutes(row.timeOut1 ?? "");
-                          const in2 = parseMinutes(row.timeIn2 ?? "");
-                          const out2 = parseMinutes(row.timeOut2 ?? "");
-                          const pair1Crosses = in1 != null && out1 != null && out1 < in1;
-                          const pair2Crosses = in2 != null && out2 != null && out2 < in2;
-                          const sameDay = row.workDate && row.endDate && row.workDate === row.endDate;
-                          if (sameDay && (pair1Crosses || pair2Crosses)) {
-                            return <div style={{ fontSize: 10, color: "#c2410c", marginTop: 2 }}>shift crosses midnight — advance End Date?</div>;
-                          }
-                          return null;
-                        })()}
-                      </td>
-                      {/* Shift cell — note: NOT className="hide-print". The
-                          phantom span is otherwise empty layout filler, but
-                          when shifts are defined we want the picked shift
-                          label to print on the sign-in sheet so the crew
-                          knows which shift they signed in to. */}
-                      <td colSpan={phantomSpan} style={{ verticalAlign: "middle" }}>
-                        {jobHasShifts && (
+                        );
+                      };
+
+                      // Sign IN (print) / In / Out / Meal for a line.
+                      const timeCells = (line: 1 | 2) => {
+                        const r = line === 1 ? main : two;
+                        const approved = r.status === "approved";
+                        // #106: no time without a role.
+                        const gaps = approved ? [] : missingRole(r);
+                        const inKey = line === 1 ? "timeIn1" as const : "timeIn2" as const;
+                        const outKey = line === 1 ? "timeOut1" as const : "timeOut2" as const;
+                        const meal = (line === 1 ? main.mealBreak1Minutes ?? main.lunchMinutes : two.mealBreak2Minutes) ?? 0;
+                        const cell = (k: typeof inKey | typeof outKey, label: string, nextDay: boolean) => (
+                          <td className={gaps.length ? "time-blocked" : undefined} title={gaps.length ? `Set ${gaps.join(", ")} first` : undefined}>
+                            <span className="time-cell">
+                              <LazyTimeSelect ariaLabel={`${label}, line ${line}, ${name}`} value={times[k]} options={TIMES}
+                                disabled={approved || gaps.length > 0} onChange={(v) => setTimes(d, { [k]: v })} />
+                              <span className="print-time">{formatClock(times[k])}</span>
+                              {nextDay && times[k] && <sup title="The next day">+1</sup>}
+                            </span>
+                          </td>
+                        );
+                        return (
                           <>
-                            <div className="hide-print" style={{ display: "flex", alignItems: "center" }}>
-                              <select
-                                className="input-tight"
-                                value={row.shiftId || ""}
-                                disabled={isLocked}
-                                onChange={(e) => updateRow(row.id, { shiftId: e.target.value || null })}
-                                title={
-                                  !row.shiftId && shiftRequired
-                                    ? "Pick the shift before entering time — payroll groups daily rules by shift"
-                                    : ""
-                                }
-                                required={shiftRequired}
-                                style={{
-                                  fontSize: 11,
-                                  width: "auto",
-                                  maxWidth: 180,
-                                  ...(!row.shiftId && !isLocked && shiftRequired
-                                    ? { background: "#fff4d6", borderColor: "#e0c070" }
-                                    : {}),
-                                }}
-                              >
-                                <option value="">🕒 — required —</option>
-                                {Array.from(shiftLabelById.entries()).map(([id, label]) => (
-                                  <option key={id} value={id}>🕒 {label}</option>
-                                ))}
+                            <td className="sig-box"></td>
+                            {cell(inKey, "Time in", line === 2 && in2Next)}
+                            {cell(outKey, "Time out", line === 1 ? out1Next : out2Next)}
+                            <td>
+                              <select className="input-tight meal-select" aria-label={`Meal minutes, line ${line}, ${name}`} disabled={approved} value={meal}
+                                onChange={(e) => setTimes(d, line === 1
+                                  ? { mealBreak1Minutes: Number(e.target.value) }
+                                  : { mealBreak2Minutes: Number(e.target.value) })}>
+                                {mealBreakOptions().map((t) => <option key={t} value={t}>{t}</option>)}
                               </select>
-                            </div>
-                            <span className="print-time" style={{ fontWeight: 600 }}>
-                              {row.shiftId ? (shiftLabelById.get(row.shiftId) || "") : ""}
-                            </span>
+                              <span className="print-time">{meal}</span>
+                            </td>
                           </>
-                        )}
+                        );
+                      };
+
+                      // Bill rates are the job's rate card, read-only; a row whose
+                      // specialty isn't on the card shows what was stored on it.
+                      // One set unless line 2 has its own position.
+                      const rateCells = (r: TimeEntry, span: 1 | 2) => {
+                        const rc = r.specialtyId ? rateCardBySpecialty.get(r.specialtyId) : undefined;
+                        const title = rc
+                          ? "Live rate from this job's rate card (read-only — change on the rate card)"
+                          : "Fallback rate stored on the row — no rate-card match for this specialty";
+                        const style = { fontSize: 11, color: rc ? "#1a1a1a" : "#888", fontStyle: rc ? "normal" : "italic" } as const;
+                        const otTitle = r.isHoliday ? "Inert on holiday rows — bill uses base × multiplier" : title;
+                        // #57: no rate is shown as TBD, never as an invented number.
+                        return (
+                          <>
+                            <td rowSpan={span} className="hide-print" style={style} title={title}>{(rc?.hourly ?? r.billStdRate) || "TBD"}</td>
+                            <td rowSpan={span} className="hide-print" style={style} title={otTitle}>{(rc?.otRate ?? r.billOtRate) || "TBD"}</td>
+                            <td rowSpan={span} className="hide-print" style={style} title={otTitle}>{(rc?.dtRate ?? r.billDtRate) || "TBD"}</td>
+                          </>
+                        );
+                      };
+                      const rateTbd = entriesOf(d).some((r) => r.totalHours > 0
+                        && !((r.specialtyId ? rateCardBySpecialty.get(r.specialtyId)?.hourly : undefined) ?? r.billStdRate));
+                      const inPayroll = entriesOf(d).find((r) => r.payrollRunId)?.payrollRunId;
+
+                      return (
+                    <tbody
+                      key={main.id}
+                      className={`line-employee${highlightId === main.id ? " line-highlight" : ""}`}
+                      data-day={main.workDate || "no-date"}
+                      data-person={main.id}
+                    >
+                    <tr className={`line-row ${rowClass}${!main.employeeKey ? " line-unlinked" : ""}`}>
+                      <td rowSpan={2} className="name-cell">
+                        <div className="name-row">
+                          <span className="hide-print name-tools">
+                            {canSelectRows && (
+                              <input type="checkbox" aria-label={`Select ${name}`} checked={selectedIds.has(main.id)}
+                                onChange={() => toggleRowSelected(main.id)} disabled={!!busyBatch} />
+                            )}
+                            <button type="button" className="drag-handle" disabled={!canReorder}
+                              aria-label={`Move ${name}. Use the up and down arrow keys.`}
+                              title={canReorder ? "Drag to reorder" : "Choose My order and clear the filter to reorder"}
+                              onPointerDown={(e) => startRowDrag(e, reorder)}
+                              onKeyDown={(e) => {
+                                const step = e.key === "ArrowUp" ? "up" : e.key === "ArrowDown" ? "down" : e.key === "Home" ? "top" : null;
+                                if (step) { e.preventDefault(); nudge(d, dayPeople, step); }
+                              }}>⠿</button>
+                          </span>
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            {locked ? (
+                              <strong className="hide-print" style={{ fontSize: 13 }}>{name}</strong>
+                            ) : (
+                              <div className="hide-print">
+                                <LazyEmployeePicker
+                                  employeeKey={main.employeeKey}
+                                  displayName={[main.firstName, main.lastName].filter(Boolean).join(" ") || undefined}
+                                  fallbackName={!main.employeeKey ? ([main.firstName, main.lastName].filter(Boolean).join(" ") || undefined) : undefined}
+                                  onSelect={(emp) => changePerson(d, emp)}
+                                  onCreateInline={createEmployee}
+                                />
+                                {!main.employeeKey ? <div className="unlinked-hint">⚠ Link an employee to enable this row</div> : null}
+                              </div>
+                            )}
+                            <span className="print-time print-name">{name}</span>
+                            <span className="print-time print-date">{main.workDate || ""}</span>
+                            <div className="hide-print name-actions">
+                              <button type="button" className="icon-btn" disabled={!canReorder || i === 0}
+                                onClick={() => nudge(d, dayPeople, "top")} title="Move to the top of the day" aria-label={`Move ${name} to the top`}>⤒</button>
+                              <button type="button" className="icon-btn" disabled={locked || !!main.userId}
+                                onClick={() => setMoveModal({ mainId: main.id, date: main.workDate || "" })}
+                                title={lockTitle ?? "Move to another day"} aria-label={`Move ${name} to another day`}>📅</button>
+                              <span className="record-id" title="Timesheet entry id">{main.id}</span>
+                              <PayrollReadinessFlag employeeKey={main.employeeKey} />
+                            </div>
+                          </div>
+                        </div>
                       </td>
-                      <td rowSpan={2} className="hide-print" style={{ verticalAlign: "middle", padding: "6px 8px" }}>
-                        <div style={{
-                          display: "flex",
-                          flexDirection: "column",
-                          alignItems: "stretch",
-                          gap: 6,
-                          minWidth: 110,
-                        }}>
-                          {/* 1. Bulk select checkbox, with a label so it's obvious
-                              what it does (the column header "Status" doesn't make
-                              it clear). */}
-                          {canSelectRows && (
-                            <label style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, color: "#666" }}>
-                              <input
-                                type="checkbox"
-                                aria-label="Select row for bulk actions"
-                                checked={selectedIds.has(row.id)}
-                                onChange={() => toggleRowSelected(row.id)}
-                                disabled={!!busyBatch}
-                              />
-                              Select
-                            </label>
-                          )}
-                          {/* 2. Status pill — exactly one renders per row. Centered
-                              and full width within the column for a consistent
-                              vertical rhythm. */}
-                          {row.employeeKey && row.status === "approved" && (
-                            <span className="badge pill-green"
-                                  style={{ fontSize: 11, textAlign: "center", padding: "3px 8px" }}
-                                  title={row.invoiceLineId ? "Approved AND billed onto an invoice line — unlink invoice first to change anything" : "Approved — unlock to edit"}>
-                              {row.invoiceLineId ? "🔒 Billed" : "🔒 Approved"}
+                      {roleCells(1)}
+                      {timeCells(1)}
+                      <td rowSpan={2} className="hide-print">{hours.stdHours.toFixed(2)}</td>
+                      <td rowSpan={2} className="hide-print">{hours.otHours.toFixed(2)}</td>
+                      <td rowSpan={2} className="hide-print">{hours.dtHours.toFixed(2)}</td>
+                      <td rowSpan={2} className="hide-print"><strong>{hours.totalHours.toFixed(2)}</strong></td>
+                      {showBill && <>
+                        {rateCells(main, linked ? 1 : 2)}
+                        <td rowSpan={2} className="hide-print">{rateTbd
+                          ? <span style={{ color: "#9a3412" }} title="No rate for this specialty on the job's rate card">Rate TBD</span>
+                          : `$${hours.billTotal.toFixed(2)}`}</td>
+                      </>}
+                      <td rowSpan={2} className="hide-print">
+                        <div className="status-cell">
+                          {main.employeeKey && status === "approved" && (
+                            <span className="badge pill-green" title={billed ? "Approved AND billed onto an invoice line — unlink invoice first to change anything" : "Approved — unlock to edit"}>
+                              {billed ? "🔒 Billed" : "🔒 Approved"}
                             </span>
                           )}
-                          {row.employeeKey && row.status === "rejected" && (
-                            <span className="badge"
-                                  style={{ fontSize: 11, background: "#fde8e8", color: "#c0392b", textAlign: "center", padding: "3px 8px" }}>
-                              Rejected
-                            </span>
+                          {main.employeeKey && status === "rejected" && (
+                            <span className="badge" style={{ background: "#fde8e8", color: "#c0392b" }}>Rejected</span>
                           )}
-                          {row.employeeKey && row.status === "submitted" && (
-                            <span className="badge"
-                                  style={{ fontSize: 11, background: "#e8f0fe", color: "#1a56c4", textAlign: "center", padding: "3px 8px" }}>
-                              Pending
-                            </span>
+                          {main.employeeKey && status === "submitted" && (
+                            <span className="badge" style={{ background: "#e8f0fe", color: "#1a56c4" }}>Pending</span>
                           )}
                           {/* #87: same colours as Timesheet Review's Planned badge. */}
-                          {row.employeeKey && row.status === "planned" && (
-                            <span className="badge"
-                                  style={{ fontSize: 11, background: "#f1eefb", color: "#4a3a8a", textAlign: "center", padding: "3px 8px" }}
-                                  title="Scheduled, no time recorded yet">
-                              Planned
-                            </span>
+                          {main.employeeKey && status === "planned" && (
+                            <span className="badge" style={{ background: "#f1eefb", color: "#4a3a8a" }} title="Scheduled, no time recorded yet">Planned</span>
                           )}
-                          {/* #92: No Show — set from Planned, undo back to Planned. Never
-                              paid or billed (payroll + invoicing read approved rows only).
-                              A late punch or typed time lifts it back to Pending. */}
-                          {row.employeeKey && row.status === "no_show" && (
-                            <span className="badge"
-                                  style={{ fontSize: 11, background: "#fdecea", color: "#7a1f1f", textAlign: "center", padding: "3px 8px" }}
-                                  title="Marked as a no-show — not paid or billed">
-                              No Show
-                            </span>
+                          {/* #92: never paid or billed. A late punch or typed time
+                              lifts it back to Pending. */}
+                          {main.employeeKey && status === "no_show" && (
+                            <span className="badge" style={{ background: "#fdecea", color: "#7a1f1f" }} title="Marked as a no-show — not paid or billed">No Show</span>
                           )}
-                          {!hideBillAlways && row.employeeKey && (row.status === "planned" || row.status === "no_show") && (
-                            <button
-                              type="button"
-                              className="secondary"
-                              disabled={!!busyBatch}
-                              onClick={() => void toggleNoShow(row)}
-                              style={{ fontSize: 11, padding: "2px 8px" }}
-                            >
-                              {row.status === "no_show" ? "Undo No Show" : "No Show"}
-                            </button>
-                          )}
-                          {/* Staff-finalization marker (advisory). Only the positive
-                              "✓ Staff done" chip renders. */}
-                          {row.status === "submitted" && row.staffFinalized && (
-                            <span className="badge"
-                                  style={{ fontSize: 11, background: "#e8f7e8", color: "#1a5a1a", textAlign: "center", padding: "3px 8px" }}
-                                  title={row.staffFinalizedAt ? `Staff marked final ${new Date(row.staffFinalizedAt).toLocaleString()}` : "Staff marked their time final"}>
+                          {status === "submitted" && main.staffFinalized && (
+                            <span className="badge" style={{ background: "#e8f7e8", color: "#1a5a1a" }}
+                                  title={main.staffFinalizedAt ? `Staff marked final ${new Date(main.staffFinalizedAt).toLocaleString()}` : "Staff marked their time final"}>
                               ✓ Staff done
                             </span>
                           )}
-                          {/* 3. Holiday — READ-ONLY badge. Driven by the day-level
-                              flag on job_request_days.is_holiday (Connor flips it on
-                              the job's daily requirements). Holiday is a property
-                              of the day, not the individual entry — every crew
-                              member working a holiday is on holiday pay. The
-                              per-row toggle that used to live here was a UX trap:
-                              it implied you could pay Bruno at holiday rate while
-                              Sarah on the same day wasn't, which isn't how it
-                              works. Architectural follow-up: a `timesheet_days`
-                              table (peer of job_request_days) so the holiday flag
-                              lives in ONE place; tracked in project_todo.md. */}
-                          {(row.workDate && holidayDateSet.has(row.workDate)) && (
-                            <span className="badge"
-                                  style={{ fontSize: 11, background: "#fff7e0", color: "#7a5a1a", textAlign: "center", padding: "3px 8px" }}
+                          {/* Holiday is a property of the day (job_request_days),
+                              never of one person — hence read-only. */}
+                          {main.workDate && holidayDateSet.has(main.workDate) && (
+                            <span className="badge" style={{ background: "#fff7e0", color: "#7a5a1a" }}
                                   title="This day is flagged as a holiday — pay multiplier applied. Change the day flag on the job's daily requirements.">
                               🎄 Holiday {Number(effectiveHolidayMultiplier)}×
                             </span>
                           )}
-                          {/* 4. Payroll 5-hour-minimum exemption (migration
-                              20260804a). Ticked when the worker showed up late
-                              and forfeits the minimum for this shift. Stays
-                              editable while approved — the flag is usually set
-                              AFTER the fact, and it's a pay-side field the
-                              freeze trigger deliberately doesn't protect. Locks
-                              once the entry is snapshotted into a payroll run,
-                              where the hours are already computed.
-                              Writes immediately via its own targeted update:
-                              the grid's autosave skips staff-submitted rows
-                              (user_id set), which is exactly the population
-                              late arrivals land in. */}
+                          {/* Payroll 5-hour-minimum exemption (20260804a). Editable
+                              while approved — it's usually set after the fact —
+                              and fixed once the entry is in a payroll run. */}
                           <label
-                            style={{
-                              display: "flex", alignItems: "center", gap: 6,
-                              fontSize: 11,
-                              whiteSpace: "nowrap",
-                              color: row.payrollRunId ? "#999" : "#666",
-                              cursor: row.payrollRunId ? "not-allowed" : "pointer",
-                            }}
-                            title={row.payrollRunId
-                              ? `Locked by payroll run ${row.payrollRunId} — its hours are already calculated. Void the run to change this.`
-                              : "Worker arrived late and forfeits the 5-hour minimum for this shift. Pays exact hours worked — no minimum."}
+                            className="exempt"
+                            style={inPayroll ? { color: "#999", cursor: "not-allowed" } : undefined}
+                            title={inPayroll
+                              ? `Locked by payroll run ${inPayroll} — its hours are already calculated. Void the run to change this.`
+                              : "Worker arrived late and forfeits the 5-hour minimum. Pays exact hours worked — no minimum."}
                           >
                             <input
                               type="checkbox"
-                              checked={!!row.payrollDailyRulesExempt}
-                              disabled={!!row.payrollRunId || exemptSavingIds.has(row.id)}
-                              onChange={(e) => setRowPayrollExempt(row.id, e.target.checked)}
+                              checked={entriesOf(d).every((r) => r.payrollDailyRulesExempt)}
+                              disabled={entriesOf(d).every((r) => r.payrollRunId) || entriesOf(d).some((r) => exemptSavingIds.has(r.id))}
+                              onChange={(e) => setDayPayrollExempt(d, e.target.checked)}
                             />
-                            <span>No 5hr min</span>
+                            No 5hr min
                           </label>
-                          {/* 5. Per-row Delete (escape hatch — bulk Delete is in
-                              the batch action bar). Pushed to the bottom of the
-                              cell. Disabled while approved — the DB freeze
-                              trigger would reject the delete anyway. */}
-                          <button
-                            className="secondary"
-                            onClick={() => removeRow(row.id)}
-                            disabled={isLocked}
-                            title={isLocked ? "Unlock this entry first to delete it" : "Remove this row from the timesheet on next save"}
-                            style={{ padding: "3px 8px", fontSize: 11, marginTop: 2 }}
-                          >
+                          {!hideBillAlways && main.employeeKey && (status === "planned" || status === "no_show") && (
+                            <button type="button" className="secondary" disabled={!!busyBatch} onClick={() => void toggleNoShow(d)}>
+                              {status === "no_show" ? "Undo No Show" : "No Show"}
+                            </button>
+                          )}
+                          <button type="button" className="secondary" onClick={() => removePerson(d)} disabled={locked}
+                            title={locked ? "Unlock this entry first to delete it" : "Remove this person from the day"}>
                             Delete
                           </button>
                         </div>
                       </td>
                     </tr>
-                    <tr className={`line-row line-row-end ${band}${lockedClass}`} style={isLocked ? { opacity: 0.85 } : undefined}>
-                      <td className="sig-box"></td>
-                      <td className={timeBlocked ? "time-blocked" : undefined} title={timeBlocked ? `Set ${roleGaps.join(", ")} first` : undefined}>
-                        <LazyTimeSelect ariaLabel="Time In 1" value={row.timeIn1} options={TIMES} disabled={isLocked || timeBlocked}
-                          onChange={(v) => updateRow(row.id, { timeIn1: v })} />
-                        <span className="print-time">{formatClock(row.timeIn1)}</span>
-                      </td>
-                      <td className={timeBlocked ? "time-blocked" : undefined} title={timeBlocked ? `Set ${roleGaps.join(", ")} first` : undefined}>
-                        <LazyTimeSelect ariaLabel="Time Out 1" value={row.timeOut1} options={TIMES} disabled={isLocked || timeBlocked}
-                          onChange={(v) => updateRow(row.id, { timeOut1: v })} />
-                        <span className="print-time">{formatClock(row.timeOut1)}</span>
-                      </td>
-                      <td><select className="input-tight" disabled={isLocked} value={row.mealBreak1Minutes ?? row.lunchMinutes ?? 0} onChange={(e)=>updateRow(row.id, { mealBreak1Minutes:Number(e.target.value) })}>{mealBreakOptions().map((t)=><option key={t} value={t}>{t}</option>)}</select><span className="print-time">{row.mealBreak1Minutes ?? row.lunchMinutes ?? 0}</span></td>
-                      <td className="sig-box"></td>
-                      <td className={timeBlocked ? "time-blocked" : undefined} title={timeBlocked ? `Set ${roleGaps.join(", ")} first` : undefined}>
-                        <LazyTimeSelect ariaLabel="Time In 2" value={row.timeIn2} options={TIMES} disabled={isLocked || timeBlocked}
-                          onChange={(v) => updateRow(row.id, { timeIn2: v })} />
-                        <span className="print-time">{formatClock(row.timeIn2)}</span>
-                      </td>
-                      <td className={timeBlocked ? "time-blocked" : undefined} title={timeBlocked ? `Set ${roleGaps.join(", ")} first` : undefined}>
-                        <LazyTimeSelect ariaLabel="Time Out 2" value={row.timeOut2} options={TIMES} disabled={isLocked || timeBlocked}
-                          onChange={(v) => updateRow(row.id, { timeOut2: v })} />
-                        <span className="print-time">{formatClock(row.timeOut2)}</span>
-                      </td>
-                      <td><select className="input-tight" disabled={isLocked} value={row.mealBreak2Minutes ?? 0} onChange={(e)=>updateRow(row.id, { mealBreak2Minutes:Number(e.target.value) })}>{mealBreakOptions().map((t)=><option key={t} value={t}>{t}</option>)}</select><span className="print-time">{row.mealBreak2Minutes ?? 0}</span></td>
-                      <td className="hide-print">{row.stdHours.toFixed(2)}</td>
-                      <td className="hide-print">{row.otHours.toFixed(2)}</td>
-                      <td className="hide-print">{row.dtHours.toFixed(2)}</td>
-                      <td className="hide-print">{row.totalHours.toFixed(2)}</td>
-                      {showBill ? (() => {
-                        // Bill rates come from the rate-card snapshot on the
-                        // job's quote (see lib/store/invoices.ts:686 — invoice
-                        // generation uses the rate card, NOT the timesheet's
-                        // stored bill rates). We display rate-card values when
-                        // available, falling back to the row's stored values
-                        // for back-compat. Read-only display kills ~1,200
-                        // option DOM nodes per row that used to live in the
-                        // 300-option rate dropdowns.
-                        const rcRow = row.specialtyId ? rateCardBySpecialty.get(row.specialtyId) : undefined;
-                        const stdR = rcRow?.hourly ?? row.billStdRate;
-                        const otR  = rcRow?.otRate ?? row.billOtRate;
-                        const dtR  = rcRow?.dtRate ?? row.billDtRate;
-                        const fromRC = !!rcRow;
-                        const cellStyle = {
-                          fontSize: 11,
-                          color: fromRC ? "#1a1a1a" : "#888",
-                          fontStyle: fromRC ? "normal" : "italic" as const,
-                        };
-                        const title = fromRC
-                          ? "Live rate from this job's rate card (read-only — change on the rate card)"
-                          : "Fallback rate stored on the row — no rate-card match for this specialty";
-                        return (
-                          <>
-                            {/* #57: no rate is shown as TBD, never as an invented number. */}
-                            <td className="hide-print" style={cellStyle} title={title}>{stdR || "TBD"}</td>
-                            <td className="hide-print" style={cellStyle} title={row.isHoliday ? "Inert on holiday rows — bill uses base × multiplier" : title}>{otR || "TBD"}</td>
-                            <td className="hide-print" style={cellStyle} title={row.isHoliday ? "Inert on holiday rows — bill uses base × multiplier" : title}>{dtR || "TBD"}</td>
-                            <td className="hide-print">{!stdR && row.totalHours > 0
-                              ? <span style={{ color: "#9a3412" }} title="No rate for this specialty on the job's rate card">Rate TBD</span>
-                              : `$${row.billTotal.toFixed(2)}`}</td>
-                          </>
-                        );
-                      })() : null}
+                    <tr className={`line-row line-row-end ${rowClass}`}>
+                      {roleCells(2)}
+                      {timeCells(2)}
+                      {showBill && linked && rateCells(linked, 1)}
                     </tr>
                     </tbody>
-                    );
+                      );
                     })}
                   </Fragment>
                   );
                 })}
                 <tfoot className="hide-print">
                   <tr>
-                    <th colSpan={8}>Totals</th>
+                    <th colSpan={leftCols}>{filterOn ? `Totals — ${visiblePeople.length} of ${allPeople.length} entries` : "Totals"}</th>
                     <th>{totals.stdHours.toFixed(2)}</th>
                     <th>{totals.otHours.toFixed(2)}</th>
                     <th>{totals.dtHours.toFixed(2)}</th>
@@ -2405,7 +2367,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
               boxShadow: "0 20px 60px rgba(0,0,0,0.3)", padding: 18,
             }}
           >
-            <h3 style={{ margin: "0 0 12px", fontSize: 16 }}>Copy planned to {eligible.copy} row{eligible.copy === 1 ? "" : "s"}</h3>
+            <h3 style={{ margin: "0 0 12px", fontSize: 16 }}>Copy planned to {people(eligible.copy)}</h3>
             <div style={{ marginBottom: 14 }}>
               <label style={{ fontSize: 12, color: "#666", display: "block", marginBottom: 4 }}>Reason (required — added to the job notes)</label>
               <textarea
@@ -2430,6 +2392,25 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
           </div>
         </div>
       )}
+      {moveModal && (() => {
+        const d = allPeople.find((x) => x.main.id === moveModal.mainId);
+        return d && (
+          <div className="modal-backdrop" onClick={() => setMoveModal(null)}>
+            <form className="modal-panel" style={{ width: "min(340px,95vw)" }} onClick={(e) => e.stopPropagation()}
+              onSubmit={(e) => { e.preventDefault(); moveToDay(); }}>
+              <h3 style={{ margin: "0 0 12px", fontSize: 16 }}>Move {personName(d.main)}</h3>
+              <label style={{ fontSize: 12, color: "#666" }}>New date
+                <input type="date" required autoFocus value={moveModal.date}
+                  onChange={(e) => setMoveModal({ ...moveModal, date: e.target.value })} style={{ width: "100%" }} />
+              </label>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
+                <button type="button" className="secondary" onClick={() => setMoveModal(null)}>Cancel</button>
+                <button type="submit" disabled={!moveModal.date || moveModal.date === d.main.workDate}>Move</button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
       {addCrewModalOpen && (
         <div
           onClick={() => setAddCrewModalOpen(false)}
@@ -2465,29 +2446,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                 addRowForEmployee(emp);
                 setAddCrewModalOpen(false);
               }}
-              onCreateInline={async (typedName) => {
-                const parts = typedName.trim().split(/\s+/);
-                const firstName = parts[0] ?? "";
-                const lastName  = parts.slice(1).join(" ");
-                const fullName  = [firstName, lastName].filter(Boolean).join(" ") || typedName.trim();
-                const newEmployee: EmployeeRecord = {
-                  employeeKey: `emp-${Date.now()}`,
-                  fullName, firstName, lastName,
-                  type: "contractor",
-                  hireDate: new Date().toISOString().slice(0, 10),
-                };
-                // Await the insert so the new employee_key exists before any
-                // timesheet_entries row references it (FK race — see above).
-                const { error } = await upsertEmployee(newEmployee);
-                if (error) throw error;
-                setRefreshKey((k) => k + 1);
-                const picked: PickerEmployee = {
-                  employeeKey: newEmployee.employeeKey,
-                  fullName, firstName, lastName, email: "", phone: "",
-                };
-                pushEmployeeIntoCache(picked);
-                return picked;
-              }}
+              onCreateInline={createEmployee}
             />
           </div>
         </div>

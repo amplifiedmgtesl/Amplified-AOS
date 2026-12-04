@@ -27,6 +27,7 @@ import { loadShifts } from "@/lib/storage/job-request-shifts";
 import { loadCaptures, signSignatureUrls, type TimesheetCapture } from "@/lib/storage/timesheet-captures";
 import { formatClock } from "@/lib/time-utils";
 import { nextDayFlags, sortForPrint, type PrintSort } from "@/lib/jobs/print-format";
+import { dayHours, dayStatus, dayTimes, entriesOf, lineTwoEntry, pairEntries, type PersonDay } from "@/lib/timekeeping/person-day";
 import type { JobRequest, JobRequestShift, TimeEntry, Specialty } from "@/lib/store/types";
 
 function rowName(e: TimeEntry): string {
@@ -103,14 +104,15 @@ export function TimesheetActualsSheet({
   const anyShift = rows.some((r) => r.shiftId);
 
   // Group by work date, so the document reads day by day like the others.
-  const byDay = new Map<string, TimeEntry[]>();
-  const noShowsByDay = new Map<string, TimeEntry[]>();
-  for (const r of rows) {
-    const d = r.workDate || "(no date)";
+  // One block per person, even with two positions or shifts (#125).
+  const byDay = new Map<string, PersonDay[]>();
+  const noShowsByDay = new Map<string, PersonDay[]>();
+  for (const r of pairEntries(rows)) {
+    const d = r.main.workDate || "(no date)";
     if (dayFilter !== "all" && d !== dayFilter) continue;
     // #92: a no-show is not hours worked — never a row on this record. When
     // the option is on they are named under the day instead.
-    if (r.status === "no_show") {
+    if (dayStatus(r) === "no_show") {
       if (includeNoShows) {
         if (!noShowsByDay.has(d)) noShowsByDay.set(d, []);
         noShowsByDay.get(d)!.push(r);
@@ -142,10 +144,12 @@ export function TimesheetActualsSheet({
     return <span className="tas-nosig">{hasTime ? "entered by office" : ""}</span>;
   }
 
-  const totalHours = rows
-    .filter((r) => r.status !== "no_show")
-    .filter((r) => dayFilter === "all" || (r.workDate || "(no date)") === dayFilter)
-    .reduce((s, r) => s + Number(r.totalHours ?? 0), 0);
+  const totalHours = [...byDay.values()].flat().reduce((s, d) => s + dayHours(d).totalHours, 0);
+
+  /** Position or shift: once, or "line 1 / line 2" when they differ. */
+  const both = (d: PersonDay, f: (r: TimeEntry) => string) =>
+    Array.from(new Set(entriesOf(d).map(f).filter(Boolean))).join(" / ");
+  const role = (r: TimeEntry) => [r.position, r.specialtyId ? specialtiesById.get(r.specialtyId)?.name : ""].filter(Boolean).join(" \u00b7 ");
 
   return (
     <div className="timesheet-actuals-sheet">
@@ -173,19 +177,19 @@ export function TimesheetActualsSheet({
         </div>
       ) : (
         dayKeys.map((dk) => {
-          const dayRows = sortForPrint(byDay.get(dk)!, sort, (r) => ({
+          const dayRows = sortForPrint(byDay.get(dk)!, sort, ({ main: r }) => ({
             firstName: r.firstName ?? "",
             lastName: r.lastName ?? "",
             position: r.position ?? "",
             specialty: r.specialtyId ? specialtiesById.get(r.specialtyId)?.name ?? "" : "",
           }));
-          const dayHours = dayRows.reduce((s, r) => s + Number(r.totalHours ?? 0), 0);
+          const hoursOnDay = dayRows.reduce((s, d) => s + dayHours(d).totalHours, 0);
           return (
             <section key={dk} className="tas-day">
               <div className="tas-day-header">
                 <h2>{formatDay(dk)}</h2>
                 <div className="tas-day-meta">
-                  {dayRows.length} crew · {dayHours.toFixed(2)} hrs
+                  {dayRows.length} crew · {hoursOnDay.toFixed(2)} hrs
                 </div>
               </div>
               <table className="tas-table">
@@ -213,11 +217,13 @@ export function TimesheetActualsSheet({
                     <th>Time IN 2</th><th>Time OUT 2</th><th>Meal 2</th>
                   </tr>
                 </thead>
-                  {dayRows.map((r) => {
+                  {dayRows.map((d) => {
+                    const r = d.main;
+                    const t = dayTimes(d);
+                    const meal2 = lineTwoEntry(d).mealBreak2Minutes;
+                    // Both signatures are kept under the main row.
                     const cap = captures.get(r.id);
-                    const [n1, n2, n3, n4] = nextDayFlags(r.timeIn1, r.timeOut1, r.timeIn2, r.timeOut2);
-                    const spc = r.specialtyId ? specialtiesById.get(r.specialtyId)?.name : "";
-                    const pos = r.position || "\u2014";
+                    const [n1, n2, n3, n4] = nextDayFlags(t.timeIn1, t.timeOut1, t.timeIn2, t.timeOut2);
                     return (
                       // Identity above, captured detail below — the same two-row
                       // shape as the sign-in sheet, so the form and the record
@@ -226,19 +232,19 @@ export function TimesheetActualsSheet({
                       <tbody key={r.id} className="print-person">
                         <tr className="tas-identity">
                           <td colSpan={2} className="tas-name">{rowName(r)}</td>
-                          <td colSpan={2}>{spc ? pos + " \u00b7 " + spc : pos}</td>
-                          <td colSpan={1}>{anyShift && r.shiftId ? (shiftsById.get(r.shiftId)?.label || "") : ""}</td>
-                          <td colSpan={3} className="tas-hours">{Number(r.totalHours ?? 0).toFixed(2)} hrs</td>
+                          <td colSpan={2}>{both(d, role) || "\u2014"}</td>
+                          <td colSpan={1}>{anyShift ? both(d, (x) => (x.shiftId && shiftsById.get(x.shiftId)?.label) || "") : ""}</td>
+                          <td colSpan={3} className="tas-hours">{dayHours(d).totalHours.toFixed(2)} hrs</td>
                         </tr>
                         <tr className="tas-capture">
-                          <td className="tas-sig">{sigCell(cap, "in1", !!r.timeIn1)}</td>
-                          <td>{timeCell(r.timeIn1, n1)}</td>
-                          <td>{timeCell(r.timeOut1, n2)}</td>
+                          <td className="tas-sig">{sigCell(cap, "in1", !!t.timeIn1)}</td>
+                          <td>{timeCell(t.timeIn1, n1)}</td>
+                          <td>{timeCell(t.timeOut1, n2)}</td>
                           <td>{r.mealBreak1Minutes ? r.mealBreak1Minutes + "m" : "\u2014"}</td>
-                          <td className="tas-sig">{sigCell(cap, "in2", !!r.timeIn2)}</td>
-                          <td>{timeCell(r.timeIn2, n3)}</td>
-                          <td>{timeCell(r.timeOut2, n4)}</td>
-                          <td>{r.mealBreak2Minutes ? r.mealBreak2Minutes + "m" : "\u2014"}</td>
+                          <td className="tas-sig">{sigCell(cap, "in2", !!t.timeIn2)}</td>
+                          <td>{timeCell(t.timeIn2, n3)}</td>
+                          <td>{timeCell(t.timeOut2, n4)}</td>
+                          <td>{meal2 ? meal2 + "m" : "\u2014"}</td>
                         </tr>
                       </tbody>
                     );
@@ -247,7 +253,7 @@ export function TimesheetActualsSheet({
               {(noShowsByDay.get(dk)?.length ?? 0) > 0 && (
                 <div className="tas-noshows">
                   <strong>No show:</strong>{" "}
-                  {noShowsByDay.get(dk)!.map(rowName).sort().join(", ")}
+                  {noShowsByDay.get(dk)!.map((d) => rowName(d.main)).sort().join(", ")}
                 </div>
               )}
             </section>

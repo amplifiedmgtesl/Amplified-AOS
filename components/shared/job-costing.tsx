@@ -162,11 +162,13 @@ function applyQuotedRates(line: JobCostingLine, globals: Pick<JobCostingDraft, "
 
 function summarizeTimeEntries(rows: TimeEntry[]) {
   const map = new Map<string, { role:string; crew:number; st:number; ot:number; dt:number; avgPay:number; count:number }>();
+  const counted = new Set<string>();   // #125: a person's two linked rows are one person
   rows.forEach((r) => {
     const role = roleFromPosition(r.position || "Stagehand");
     if (!map.has(role)) map.set(role, { role, crew:0, st:0, ot:0, dt:0, avgPay:0, count:0 });
     const agg = map.get(role)!;
-    agg.crew += 1;
+    const person = `${role}|${r.linkedToId || r.id}`;
+    if (!counted.has(person)) { counted.add(person); agg.crew += 1; }
     agg.st += Number(r.stdHours || 0);
     agg.ot += Number(r.otHours || 0);
     agg.dt += Number(r.dtHours || 0);

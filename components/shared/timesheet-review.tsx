@@ -14,6 +14,11 @@ import { useUserRole } from "@/lib/auth/use-user-role";
 import { formatClock } from "@/lib/time-utils";
 import { nextDayFlags } from "@/lib/jobs/print-format";
 import { supabase } from "@/lib/supabase/client";
+import { dayHours, dayStatus, dayTimes, entriesOf, pairEntries, workedEntries, type Paired } from "@/lib/timekeeping/person-day";
+
+/** One line here is one person's day: one stored row, or two linked ones when
+ *  they worked two positions or shifts (#125). */
+type ReviewDay = Paired<StaffEntryReviewRow>;
 
 type StatusFilter = "pending" | "planned" | "no_show" | "approved" | "rejected" | "all";
 
@@ -68,12 +73,21 @@ function jobLabel(r: StaffEntryReviewRow, jobNoById: Map<string, string>): strin
 // nobody has worked them yet, so there is nothing to approve (#54). They
 // become pending the moment any time lands on them. They remain visible under
 // the "Planned" and "All" filters so they are never silently invisible.
-function isPending(r: StaffEntryReviewRow) {
-  if (r.status === "planned") return false;
-  return r.status === "submitted" || r.status === null || r.status === "";
+function isPending(d: ReviewDay) {
+  const st = dayStatus(d);
+  return st === "submitted" || st === null;
 }
+/** Nobody worked it, so there is nothing to approve or reject (#54, #91, #92). */
+function notWorked(d: ReviewDay) {
+  const st = dayStatus(d);
+  return st === "planned" || st === "no_show";
+}
+const invoiced = (d: ReviewDay) => entriesOf(d).some((r) => r.status === "approved" && r.invoiceLineId);
+const inPayroll = (d: ReviewDay) => entriesOf(d).some((r) => r.payrollRunId);
+const canApprove = (d: ReviewDay) => dayStatus(d) !== "approved" && !notWorked(d);
+const canReject = (d: ReviewDay) => dayStatus(d) !== "rejected" && !notWorked(d);
 
-function statusBadge(r: StaffEntryReviewRow) {
+function statusBadge(r: { status: string | null }) {
   if (r.status === "approved")  return <span className="badge" style={{ background: "#e8f7e8", color: "#1a5a1a" }}>Approved</span>;
   if (r.status === "rejected")  return <span className="badge" style={{ background: "#fbeaea", color: "#8a1a1a" }}>Rejected</span>;
   if (r.status === "submitted") return <span className="badge" style={{ background: "#eaf2fb", color: "#1a4a7a" }}>Submitted</span>;
@@ -82,12 +96,13 @@ function statusBadge(r: StaffEntryReviewRow) {
   return <span className="badge" style={{ background: "#fff4d6", color: "#7a5a1a" }}>Pending</span>;
 }
 
-function payrollLockBadge(r: StaffEntryReviewRow) {
-  if (!r.payrollRunId) return null;
+function payrollLockBadge(d: ReviewDay) {
+  const run = entriesOf(d).find((r) => r.payrollRunId)?.payrollRunId;
+  if (!run) return null;
   return (
     <span
       className="badge"
-      title={`Locked by payroll run ${r.payrollRunId}. Void the run to release.`}
+      title={`Locked by payroll run ${run}. Void the run to release.`}
       style={{ background: "#efe2fb", color: "#5a1a7a", marginLeft: 4, fontSize: 11 }}
     >
       💰 Payroll
@@ -155,16 +170,13 @@ export default function TimesheetReview() {
 
   const filtered = useMemo(() => {
     // #94: stable order — date, then last name, then first name.
-    const byDateThenName = (a: StaffEntryReviewRow, b: StaffEntryReviewRow) =>
+    const byDateThenName = ({ main: a }: ReviewDay, { main: b }: ReviewDay) =>
       (a.workDate ?? "").localeCompare(b.workDate ?? "")
       || (a.lastName ?? "").localeCompare(b.lastName ?? "")
       || (a.firstName ?? "").localeCompare(b.firstName ?? "");
-    return rows.filter((r) => {
-      if (status === "pending"  && !isPending(r)) return false;
-      if (status === "planned"  && r.status !== "planned") return false;
-      if (status === "no_show"  && r.status !== "no_show") return false;
-      if (status === "approved" && r.status !== "approved") return false;
-      if (status === "rejected" && r.status !== "rejected") return false;
+    return pairEntries(rows).filter((d) => {
+      const r = d.main;
+      if (status === "pending" ? !isPending(d) : status !== "all" && dayStatus(d) !== status) return false;
       if (employeeFilter && employeeFilterKey(r) !== employeeFilter) return false;
       if (jobFilter === "__none__" && (r.jobSheetId || r.jobId)) return false;
       if (jobFilter && jobFilter !== "__none__") {
@@ -179,10 +191,10 @@ export default function TimesheetReview() {
 
   const totals = useMemo(() => {
     return filtered.reduce(
-      (acc, r) => ({
+      (acc, d) => ({
         entries: acc.entries + 1,
-        hours: acc.hours + r.totalHours,
-        bill: acc.bill + r.billTotal,
+        hours: acc.hours + dayHours(d).totalHours,
+        bill: acc.bill + dayHours(d).billTotal,
       }),
       { entries: 0, hours: 0, bill: 0 }
     );
@@ -223,17 +235,18 @@ export default function TimesheetReview() {
   }
 
   async function handleApproveSelected() {
-    const selected = filtered.filter((r) => selectedIds.has(r.id) && r.status !== "approved");
-    // #54: never approve a 'planned' row. Nobody has worked it — approving it
-    // would bless a zero-hour record as a reviewed fact. Reachable from the
-    // Planned/All filters, so guard here rather than relying on the filter.
-    const planned = selected.filter((r) => r.status === "planned" || r.status === "no_show");
+    const selected = filtered.filter((d) => selectedIds.has(d.main.id) && dayStatus(d) !== "approved");
+    // #54: never approve someone who hasn't worked. Approving it would bless a
+    // zero-hour record as a reviewed fact.
+    const planned = selected.filter(notWorked);
     // #107: the same role checks the Timekeeping grid enforces — position,
     // specialty (when the position has specialties) and shift (when the job
-    // has 2+ shifts). Review used to approve rows the grid refuses.
-    const gapsById = await roleGapsFor(selected.filter((r) => r.status !== "planned" && r.status !== "no_show"));
-    const missing = selected.filter((r) => r.status !== "planned" && r.status !== "no_show" && (gapsById.get(r.id)?.length ?? 0) > 0);
-    const targets = selected.filter((r) => r.status !== "planned" && r.status !== "no_show" && !(gapsById.get(r.id)?.length));
+    // has 2+ shifts) — on each half that was worked.
+    const worked = selected.filter(canApprove);
+    const gapsById = await roleGapsFor(worked.flatMap(workedEntries));
+    const gapsOf = (d: ReviewDay) => Array.from(new Set(workedEntries(d).flatMap((r) => gapsById.get(r.id) ?? [])));
+    const missing = worked.filter((d) => gapsOf(d).length > 0);
+    const targets = worked.filter((d) => gapsOf(d).length === 0);
     if (planned.length > 0 || missing.length > 0) {
       const reasons: string[] = [];
       if (planned.length > 0) {
@@ -241,19 +254,19 @@ export default function TimesheetReview() {
       }
       if (missing.length > 0) {
         const list = missing.slice(0, 5)
-          .map((r) => `  • ${fullName(r)} ${r.workDate ?? ""} — missing ${gapsById.get(r.id)!.join(", ")}`)
+          .map((d) => `  • ${fullName(d.main)} ${d.main.workDate ?? ""} — missing ${gapsOf(d).join(", ")}`)
           .join("\n");
         reasons.push(`${missing.length} missing position/specialty/shift (fix in Timekeeping):\n${list}${missing.length > 5 ? "\n  …" : ""}`);
       }
-      const msg = `These rows won't be approved:\n\n${reasons.join("\n\n")}\n\n` +
-        (targets.length === 0 ? "Nothing else is selected." : `Approve the other ${targets.length} row${targets.length === 1 ? "" : "s"}?`);
+      const msg = `These won't be approved:\n\n${reasons.join("\n\n")}\n\n` +
+        (targets.length === 0 ? "Nothing else is selected." : `Approve the other ${targets.length}?`);
       if (targets.length === 0) { alert(msg); return; }
       if (!confirm(msg)) return;
     }
     if (targets.length === 0) return;
     setBusyBatch("approve");
     try {
-      for (const r of targets) {
+      for (const r of targets.flatMap(workedEntries).filter((x) => x.status !== "approved")) {
         try {
           const label = jobLabel(r, jobNoById);
           let tsId = r.timesheetId;
@@ -272,13 +285,12 @@ export default function TimesheetReview() {
   }
 
   async function handleRejectSelected() {
-    // #92: planned rows were never worked — nothing to reject.
-    const eligibleRows = filtered.filter((r) => selectedIds.has(r.id) && r.status !== "rejected" && r.status !== "planned" && r.status !== "no_show");
-    // Invoice-bound approved rows are super-frozen — DB trigger blocks status changes.
-    // Payroll-locked rows can't transition status either until the run is voided.
-    const lockedByInvoice = eligibleRows.filter((r) => r.status === "approved" && r.invoiceLineId);
-    const lockedByPayroll = eligibleRows.filter((r) => r.payrollRunId);
-    const targets = eligibleRows.filter((r) => !(r.status === "approved" && r.invoiceLineId) && !r.payrollRunId);
+    // Invoiced or in a payroll run: the database blocks a status change. If
+    // either half is locked the whole person is skipped.
+    const eligibleDays = filtered.filter((d) => selectedIds.has(d.main.id) && canReject(d));
+    const lockedByInvoice = eligibleDays.filter(invoiced);
+    const lockedByPayroll = eligibleDays.filter(inPayroll);
+    const targets = eligibleDays.filter((d) => !invoiced(d) && !inPayroll(d));
     if (targets.length === 0) return;
     const lockedNotes: string[] = [];
     if (lockedByInvoice.length > 0) {
@@ -291,7 +303,7 @@ export default function TimesheetReview() {
     if (!confirm(`Reject ${targets.length} timesheet entr${targets.length === 1 ? "y" : "ies"}?${lockedNote}`)) return;
     setBusyBatch("reject");
     try {
-      for (const r of targets) {
+      for (const r of targets.flatMap(workedEntries)) {
         try { await rejectStaffEntry(r.id); }
         catch (e) { console.error("[review] batch reject row failed:", r.id, e); }
       }
@@ -309,18 +321,18 @@ export default function TimesheetReview() {
   }
   // #91: planned rows can't be selected here at all — there is no action on
   // this screen that applies to them. "Select all" skips them too.
-  const selectableRows = useMemo(() => filtered.filter((r) => r.status !== "planned" && r.status !== "no_show"), [filtered]);
+  const selectableRows = useMemo(() => filtered.filter((d) => !notWorked(d)), [filtered]);
   function toggleAllVisible() {
     setSelectedIds((prev) => {
-      const allSelected = selectableRows.length > 0 && selectableRows.every((r) => prev.has(r.id));
+      const allSelected = selectableRows.length > 0 && selectableRows.every((d) => prev.has(d.main.id));
       if (allSelected) return new Set();
       const next = new Set(prev);
-      for (const r of selectableRows) next.add(r.id);
+      for (const d of selectableRows) next.add(d.main.id);
       return next;
     });
   }
   const selectedVisibleCount = useMemo(
-    () => filtered.reduce((n, r) => (selectedIds.has(r.id) ? n + 1 : n), 0),
+    () => filtered.reduce((n, d) => (selectedIds.has(d.main.id) ? n + 1 : n), 0),
     [filtered, selectedIds],
   );
   const allVisibleSelected = selectableRows.length > 0 && selectedVisibleCount === selectableRows.length;
@@ -333,10 +345,10 @@ export default function TimesheetReview() {
   //            aren't super-frozen by invoice binding (invoice-bound rows
   //            can't change status until the invoice line is unlinked)
   const eligible = useMemo(() => {
-    const sel = filtered.filter((r) => selectedIds.has(r.id));
+    const sel = filtered.filter((d) => selectedIds.has(d.main.id));
     return {
-      approve: sel.filter((r) => r.status !== "approved" && r.status !== "planned" && r.status !== "no_show").length,
-      reject:  sel.filter((r) => r.status !== "rejected" && r.status !== "planned" && r.status !== "no_show" && !(r.status === "approved" && r.invoiceLineId) && !r.payrollRunId).length,
+      approve: sel.filter(canApprove).length,
+      reject:  sel.filter((d) => canReject(d) && !invoiced(d) && !inPayroll(d)).length,
     };
   }, [filtered, selectedIds]);
 
@@ -462,7 +474,11 @@ export default function TimesheetReview() {
             {!loading && filtered.length === 0 && (
               <tr><td colSpan={hideBill ? 11 : 12} className="muted" style={{ textAlign: "center", padding: "24px 0" }}>No entries match these filters.</td></tr>
             )}
-            {filtered.map((r) => {
+            {filtered.map((d) => {
+              const r = d.main;
+              const st = dayStatus(d);
+              const h = dayHours(d);
+              const rateTbd = entriesOf(d).some((x) => x.totalHours > 0 && x.billTotal === 0);
               const checked = selectedIds.has(r.id);
               return (
               <tr key={r.id} style={checked ? { background: "#f4f8fd" } : undefined}>
@@ -472,8 +488,8 @@ export default function TimesheetReview() {
                     aria-label="Select row"
                     checked={checked}
                     onChange={() => toggleRow(r.id)}
-                    disabled={!!busyBatch || r.status === "planned" || r.status === "no_show"}
-                    title={r.status === "planned" ? "Planned — record time first (kiosk or Timekeeping)" : r.status === "no_show" ? "No Show — nothing to approve" : undefined}
+                    disabled={!!busyBatch || notWorked(d)}
+                    title={st === "planned" ? "Planned — record time first (kiosk or Timekeeping)" : st === "no_show" ? "No Show — nothing to approve" : undefined}
                   />
                 </td>
                 <td>{r.workDate || "—"}</td>
@@ -486,26 +502,27 @@ export default function TimesheetReview() {
                     ? jobLabel(r, jobNoById)
                     : <span className="muted" style={{ fontStyle: "italic" }}>Office / Remote</span>}
                 </td>
-                <td>{r.position || "—"}</td>
+                <td>{Array.from(new Set(entriesOf(d).map((x) => x.position).filter(Boolean))).join(" / ") || "—"}</td>
                 <td style={{ fontSize: 12 }}>
                   {/* Round-3 re-test #17: (+1) on next-day times, same rule as the prints. */}
                   {(() => {
-                    const nd = nextDayFlags(r.timeIn1, r.timeOut1, r.timeIn2, r.timeOut2);
+                    const x = dayTimes(d);
+                    const nd = nextDayFlags(x.timeIn1, x.timeOut1, x.timeIn2, x.timeOut2);
                     const t = (v: string | undefined, next: boolean) => formatClock(v) ? `${formatClock(v)}${next ? " (+1)" : ""}` : "";
                     return <>
-                      {t(r.timeIn1, nd[0]) || "—"} – {t(r.timeOut1, nd[1]) || "—"}
-                      {r.timeIn2 && <><br/>{t(r.timeIn2, nd[2])} – {t(r.timeOut2, nd[3])}</>}
+                      {t(x.timeIn1, nd[0]) || "—"} – {t(x.timeOut1, nd[1]) || "—"}
+                      {(x.timeIn2 || x.timeOut2) && <><br/>{t(x.timeIn2, nd[2]) || "—"} – {t(x.timeOut2, nd[3]) || "—"}</>}
                     </>;
                   })()}
                 </td>
-                <td>{r.stdHours.toFixed(1)}</td>
-                <td>{r.otHours > 0 ? r.otHours.toFixed(1) : "—"}</td>
-                <td>{r.dtHours > 0 ? r.dtHours.toFixed(1) : "—"}</td>
-                <td><strong>{r.totalHours.toFixed(1)}</strong></td>
-                {!hideBill && <td>{r.totalHours > 0 && r.billTotal === 0
+                <td>{h.stdHours.toFixed(1)}</td>
+                <td>{h.otHours > 0 ? h.otHours.toFixed(1) : "—"}</td>
+                <td>{h.dtHours > 0 ? h.dtHours.toFixed(1) : "—"}</td>
+                <td><strong>{h.totalHours.toFixed(1)}</strong></td>
+                {!hideBill && <td>{rateTbd
                   ? <span style={{ color: "#9a3412" }} title="No rate for this specialty on the job's rate card">Rate TBD</span>
-                  : `$${r.billTotal.toFixed(2)}`}</td>}
-                <td>{statusBadge(r)}{payrollLockBadge(r)}</td>
+                  : `$${h.billTotal.toFixed(2)}`}</td>}
+                <td>{statusBadge({ status: st })}{payrollLockBadge(d)}</td>
               </tr>
               );
             })}
