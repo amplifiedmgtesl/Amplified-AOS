@@ -247,12 +247,21 @@ small,.muted{color:var(--muted)}
   .timesheet-grid .sig-box,.timesheet-grid .sig-box-th,.timesheet-grid col.c-sign{display:none}
 }
 .timesheet-grid .line-row > td{padding-top:4px;padding-bottom:4px}
+/* A wide sheet scrolls inside its own box; it must not widen the page and push
+   the toolbar off the screen. */
+@media screen{
+  .main:has(.timesheet-grid){min-width:0}
+  .main:has(.timesheet-grid) > .grid{grid-template-columns:minmax(0,1fr)}
+  .line-table th,.line-table .line-row > td{padding-left:4px !important;padding-right:4px !important}
+  /* Status and its buttons stay in view while the rest scrolls sideways. */
+  .line-table thead th:last-child,.line-table .line-row > td:has(> .status-cell){position:sticky;right:0;z-index:1;box-shadow:-1px 0 0 var(--line)}
+}
 .timesheet-grid .line-row-end > td{padding-bottom:5px}
 /* The name, totals and Status cells span both lines, so they end the block. */
 .timesheet-grid .line-row > td[rowspan="2"]{border-bottom:3px solid var(--gold-dark)}
 .timesheet-grid td.c-line{color:var(--muted);font-size:11px;text-align:center;padding-left:2px;padding-right:2px}
 .timesheet-grid .meal-select{min-width:58px !important;width:58px}
-.timesheet-grid .name-cell{min-width:190px}
+.timesheet-grid .name-cell{min-width:170px}
 .timesheet-grid .name-row{display:flex;gap:6px;align-items:flex-start}
 .timesheet-grid .name-tools{display:flex;flex-direction:column;align-items:center;gap:4px;padding-top:4px}
 .timesheet-grid .name-actions{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-top:3px}
@@ -262,11 +271,11 @@ small,.muted{color:var(--muted)}
 .timesheet-grid .line-locked > td{opacity:.88}
 .timesheet-grid .line-highlight > tr > td{background:#fff3b0 !important}
 .timesheet-grid .cell-pick{
-  display:block;width:100%;min-width:92px;max-width:190px;padding:4px 7px;
+  display:block;width:100%;min-width:80px;max-width:150px;padding:4px 6px;
   border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink);
   font-size:12px;font-weight:400;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
-.timesheet-grid .cell-pick:disabled{cursor:default;background:transparent}
+.timesheet-grid .cell-pick:disabled{cursor:default;background:transparent;border-color:transparent}
 .timesheet-grid .cell-pick.is-following{color:#9a9184;background:transparent;border-style:dashed}
 .timesheet-grid .cell-pick.is-missing{background:#fff4d6;border-color:#e0c070;color:var(--ink)}
 .timesheet-grid .icon-btn,.timesheet-grid .drag-handle{
@@ -281,7 +290,7 @@ small,.muted{color:var(--muted)}
 .timesheet-grid tbody.drop-before > tr:first-child > td{box-shadow:inset 0 3px 0 var(--blue)}
 .timesheet-grid tbody.drop-after > tr:last-child > td,
 .timesheet-grid tbody.drop-after > tr:first-child > td[rowspan="2"]{box-shadow:inset 0 -3px 0 var(--blue)}
-.timesheet-grid .status-cell{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:150px}
+.timesheet-grid .status-cell{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:126px}
 .timesheet-grid .status-cell .badge{font-size:11px;padding:2px 8px}
 .timesheet-grid .status-cell button{font-size:11px;padding:2px 8px}
 .timesheet-grid .status-cell .exempt{display:flex;align-items:center;gap:4px;font-size:11px;color:#666;white-space:nowrap;cursor:pointer}

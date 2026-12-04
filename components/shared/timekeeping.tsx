@@ -111,9 +111,9 @@ function LazyTimeSelect({
       style={{
         cursor: disabled ? "default" : "pointer",
         padding: "3px 6px",
-        border: "1px solid var(--line, #d7c6aa)",
+        border: `1px solid ${disabled ? "transparent" : "var(--line, #d7c6aa)"}`,
         borderRadius: 4,
-        background: "#fff",
+        background: disabled ? "transparent" : "#fff",
         fontSize: 12,
         // 76, not 60: "10:45 PM" is wider than "22:45" and was wrapping.
         minWidth: 76,
@@ -655,6 +655,8 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
     });
     saveDay(d.main.id, { day, removedId: null });
     setMoveModal(null);
+    // A new latest day becomes the one open by default; keep this one open too.
+    setCollapsedOverrides((prev) => new Map(prev).set(d.main.workDate || "no-date", false));
     revealPerson(day);
   }
 
@@ -1917,7 +1919,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                               {statusMix.submitted ? `· ${statusMix.submitted} pending ` : ""}
                               {statusMix.rejected ? `· ${statusMix.rejected} rejected ` : ""}
                             </span>
-                            <span style={{ marginLeft: "auto", display: "flex", gap: 6 }}>
+                            <span style={{ marginLeft: "auto", display: "flex", gap: 6, position: "sticky", right: 10 }}>
                               {prevDayKey && prevDayKey !== "no-date" && day !== "no-date" && (
                                 <button
                                   type="button"
