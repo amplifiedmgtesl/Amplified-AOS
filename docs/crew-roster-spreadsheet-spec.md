@@ -1,11 +1,84 @@
 # Crew Roster Spreadsheet — Export / Import (Phase 1)
 
-**Status:** Design ready. No schema changes required.
+**Status:** Shipped (v1). Layout replaced by §0 (v2, 2026-12-05).
 **Supersedes:** the "Bulk import: load crew assignments from a spreadsheet" stub in
 `docs/technical-debt-backlog.md` (~line 794) — that entry was CSV/paste, import-only.
 This design is a superset: bidirectional Excel round-trip, in-sheet employee
 validation, employee auto-create on import, and a choice of source (requirements
 or the active quote).
+
+---
+
+## 0. Version 2 — the coordinators' layout (#126, 2026-12-05)
+
+**This section replaces §3 (Job Info and Crew tabs) and §5 Step B.** Everything
+else stands: the Employees and Valid Roles tabs, the hidden `_meta` stamp and
+job guard, the requirements/quote source, employee reconciliation and contact
+updates, and the re-export fix loop. Schema version 2; a version-1 file is
+refused with "export a fresh one".
+
+Asked for by Connor (12/01 batch) and John: "Just massage it into the layout
+they like. We should still have all the drop downs for position and specialty
+and shift from the job." It ships with the two-line Assigned Crew (#125): a
+person with two roles in a day is one main row plus a linked row
+(`job_request_assignments.linked_to_id`, migration 20261205a).
+
+**Workbook:** one tab per job day, then Employees, Valid Roles, `_meta`.
+
+- **Day tab name:** MMDD (`0703`). A second day with the same MMDD gets the
+  year added. The tab's AOS day id sits in hidden cell T1; **the tab decides the
+  day**, never the tab name or the Date text.
+- **Column A** (free text): job no and event, venue, address, `Date:`,
+  `Request:` with one line per role (needed, assigned, short or over),
+  `CALL TIME:`, the day's times. The first tab also says where the seats came
+  from, how the Employees tab was trimmed, and any quote seats with no matching
+  day.
+- **Crew table from column B**, headers in row 1: Count (restarts per role
+  group), Position, Specialty, Shift, Employee, First Name, Last Name, Phone, In,
+  Out, Reminder Sent, Confirmed, Notes, Status; hidden: assignment_id,
+  position_id, specialty_id, shift_id.
+- **Grouped by role** (position, specialty, shift), shift order then names, a
+  blank row between groups. Filled seats first in Assigned Crew order, then open
+  seats; rows beyond what's needed say "Extra". Seats match on the exact role,
+  as before.
+- **Two roles = two rows.** Line 1's In/Out show the person's own time or the
+  day's; line 2's show their own or the day's second window. Confirmed shows on
+  both rows; Notes on line 1 only; Reminder Sent from the main row.
+- **Dropdowns:** Position (`PositionNames`), Specialty cascading from Position
+  (OFFSET over Valid Roles), Shift (`ShiftNames`, Valid Roles column E, hidden),
+  Employee (`EmployeeNames`), Reminder Sent and Confirmed (Yes/No). First, Last
+  and Phone are VLOOKUP formulas on the Employee picked. Rows up to 50 past the
+  data carry the dropdowns, blank rows between groups included.
+
+**Import** (`commitRosterImport`, pure part in `lib/storage/crew-roster-layout.ts`):
+
+1. Read only tabs with a day id in T1. Other tabs (their scratch tabs) are
+   listed as left alone. A tab whose day is no longer on the job is skipped with
+   a warning.
+2. **Only the days whose tab is in the file are touched.** Deleting a tab doesn't
+   delete that day's crew.
+3. A row with a name (Employee, else First + Last) is resolved: person by name
+   (Step A, unchanged), role from the visible Position/Specialty (hidden id only
+   when blank), shift from the visible label (an unknown label skips the row).
+4. Per person and day: the first two rows with different roles become line 1
+   and line 2. A third row, or the same role twice, is skipped with a reason.
+   Line 1 is the row matching the person's current line 1, else the first row.
+5. Times: line 1 against the day's window 1, line 2 against window 2 (same
+   rule as before: only times that differ are stored). One row only: any second
+   pair the person already had is kept.
+6. Confirmed and Reminder Sent: yes on either row. Notes: both rows' notes,
+   joined.
+7. Ids are reused per person and day; existing people keep their order, new
+   people go after them.
+8. Rows no longer wanted are deleted first (linked rows first), then each
+   person-day is saved in one statement (`savePersonDayAssignments`).
+
+Skipped rows come back on their day's tab in the refreshed file, with the row
+number and reason in Status.
+
+Checked on dev 12/05 (BigShow): export showed two rows for a two-role person;
+re-importing unchanged changed nothing; an edited file split one person into
+two lines and folded another back to one, keeping the second pair.
 
 ---
 

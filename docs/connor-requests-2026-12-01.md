@@ -6,7 +6,7 @@ John wrote these down after a talk with Connor on 2026-12-01. **Only part of #12
 |---|---|---|---|
 | #124 | Timekeeping | Filter / sort a day's crew by name or position | needs design |
 | #125 | Timekeeping | Second position/specialty on the same record (no more two rows for one person on one day) | **designed 12/04**, not built; pay rules open |
-| #126 | Import/export | Replace our coordinator spreadsheet import/export with the sheet the coordinators actually use | needs design |
+| #126 | Import/export | Replace our coordinator spreadsheet import/export with the sheet the coordinators actually use | **built 12/05** on `feature/crew-two-lines` with Assigned Crew two lines; before the promotion |
 | #127 | Crew | Crew rating (preferred flag or 1–5 stars), entered and seen by crew leads | needs design |
 | #128 | Timekeeping | Drag a person to the top of the day's list (stored order per day per job) | needs design |
 | #129 | Onboarding | JotForm webhook "missing the address" | **shipped v2.18.3** (12/02) and backfilled; "matches several records" still open |
@@ -123,6 +123,8 @@ Migration `20261204a_linked_timesheet_entries.sql` is on dev only. Decisions mad
 ## #126 — Coordinator spreadsheet: use the format they actually use
 
 ### Decided 2026-12-05 (John): built together with Assigned Crew two lines
+
+**Built 2026-12-05 on `feature/crew-two-lines`** (dev migration `20261205a`). Assigned Crew has the same two lines, rules, order and moves as Timekeeping; the spreadsheet is one tab per day in their layout. What was built, and how import pairs the rows: `docs/crew-roster-spreadsheet-spec.md` §0.
 
 We're trying to get the coordinators to use **Assigned Crew** as their main place until the job starts, so it must look and work like Timekeeping, and the spreadsheet must use their layout. **Same features as today's spreadsheet** (`docs/crew-roster-spreadsheet-spec.md`), in their layout. **Every role and shift is a dropdown from the job**, never free text.
 

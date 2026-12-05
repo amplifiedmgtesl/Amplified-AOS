@@ -231,7 +231,11 @@ This tab checks the job automatically and lists anything that needs fixing. See 
 4. When the person has agreed to work, tick **Confirmed**.
 5. Keep going until no day is short.
 
-**Copy ↑** copies the previous day's crew onto this day, which helps when the same people work every day.
+**Copy ↑** copies the previous day's crew onto this day, which helps when the same people work every day. Anyone already on the day is skipped.
+
+**Two positions or shifts in one day.** Everyone has two lines, the same as Timekeeping. Line 2 has the same position, specialty and shift as line 1 until you change it. If someone works one role and then another, change line 2 and put the second times there. Each line fills its own seat. Don't add the person twice: each person can be on a day only once.
+
+**Order.** Drag a person by the handle to move them, or use **⤒** to send them to the top. **📅** moves a person to another day.
 
 **Planned times**
 
@@ -240,7 +244,14 @@ This tab checks the job automatically and lists anything that needs fixing. See 
 - **↺** puts the person back on the day's normal times.
 - If a day says **Planned day window: none set**, the day has no times yet. Add them on Daily Requirements.
 
-**Rosters.** **Export Roster** downloads the crew list as a spreadsheet; **Import Roster** brings an edited list back in. Each person's **Start** and **End** come in with it as their planned times.
+**Rosters.** **Export Roster** downloads the crew as a spreadsheet for the coordinators; **Import Roster** brings their edits back in.
+
+- There's one tab per day, named by the date (0703 is July 3). Column A has the venue, the date, what's requested and the call time.
+- The crew is grouped by role, one row per seat. Someone with two roles that day has two rows, and comes back in as line 1 and line 2.
+- Position, Specialty, Shift, Employee, Reminder Sent and Confirmed are dropdowns. First Name, Last Name and Phone fill in from the Employee picked.
+- **In** and **Out** come back as that person's planned times for that line.
+- Only the AOS day tabs are read. Any other tab in the file is left alone, and so is any day whose tab was deleted.
+- Rows that couldn't be loaded come back in a refreshed file, with the reason in the **Status** column.
 
 ## Printing the job paperwork {#printing}
 
