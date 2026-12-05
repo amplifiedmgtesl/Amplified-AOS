@@ -471,6 +471,9 @@ export async function writeRosterWorkbook(data: RosterData, exportedAtISO: strin
   const ExcelJS = (await import("exceljs")).default;
   const wb = new ExcelJS.Workbook();
   wb.creator = "Amplified AOS";
+  // First/Last/Phone are formulas; have Excel work them out on open rather
+  // than trust the values saved with them.
+  wb.calcProperties = { ...(wb.calcProperties ?? {}), fullCalcOnLoad: true };
 
   // Day tabs first (the coordinators' layout), then the lists they draw on.
   const dayWs = data.dayTabs.map((t) => wb.addWorksheet(t.name));
