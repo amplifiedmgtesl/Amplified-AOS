@@ -145,12 +145,14 @@ export function findCrewOnDay(
     d.main.id !== exceptMainId && d.main.jobRequestDayId === dayId && d.main.employeeKey === employeeKey) ?? null;
 }
 
-/** Number the rows of each day 0, 1, 2… in list order (a person's two rows
- *  get consecutive numbers). Returns only the rows whose number changed. */
-export function renumberCrew(rows: JobRequestAssignment[]): { rows: JobRequestAssignment[]; changed: JobRequestAssignment[] } {
+/** Number the rows of one day (or every day) 0, 1, 2… in list order (a
+ *  person's two rows get consecutive numbers). Returns only the rows whose
+ *  number changed — exactly what has to be saved. */
+export function renumberCrew(rows: JobRequestAssignment[], dayId?: string): { rows: JobRequestAssignment[]; changed: JobRequestAssignment[] } {
   const next = new Map<string, number>();
   const changed: JobRequestAssignment[] = [];
   const out = flattenCrew(pairCrew(rows)).map((r) => {
+    if (dayId !== undefined && r.jobRequestDayId !== dayId) return r;
     const n = next.get(r.jobRequestDayId) ?? 0;
     next.set(r.jobRequestDayId, n + 1);
     if (r.sortOrder === n) return r;

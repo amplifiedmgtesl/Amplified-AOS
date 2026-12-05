@@ -111,6 +111,12 @@ describe("order", () => {
     expect(out.map((r) => [r.id, r.sortOrder])).toEqual([["c", 0], ["a", 1], ["b", 2], ["bl", 3], ["z", 0]]);
     expect(changed.map((r) => r.id)).toEqual(["c", "a", "b", "bl"]);
   });
+  it("renumbers only the given day, leaving the others as saved", () => {
+    const other = [...rows, a("y", { jobRequestDayId: "d2", sortOrder: 7 })];
+    const { rows: out, changed } = renumberCrew(moveCrewPerson(other, "c", "a"), "d1");
+    expect(out.find((r) => r.id === "y")!.sortOrder).toBe(7);
+    expect(changed.every((r) => r.jobRequestDayId === "d1")).toBe(true);
+  });
 });
 
 describe("replace + order", () => {

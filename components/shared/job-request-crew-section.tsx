@@ -468,9 +468,9 @@ export function JobRequestCrewSection({
     const movedList = moveCrewPerson(ordered, mainId, beforeId);
     if (movedList === ordered) return;
     const dayId = rows.find((r) => r.id === mainId)?.jobRequestDayId;
-    const { rows: next, changed } = renumberCrew(movedList);
+    const { rows: next, changed } = renumberCrew(movedList, dayId);
     setRows(next);
-    void saveAssignmentOrder(changed.filter((r) => r.jobRequestDayId === dayId)).catch((err: any) => {
+    void saveAssignmentOrder(changed).catch((err: any) => {
       flash(`Couldn't save the order: ${err?.message ?? err}`, false);
       void reload(true);
     });
