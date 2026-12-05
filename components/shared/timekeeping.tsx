@@ -23,8 +23,10 @@ import { resolvePlannedTimes } from "@/lib/jobs/planned-times";
 import type { EmployeeRecord, JobRequest, TimeEntry, Timesheet } from "@/lib/store/types";
 import { EqualizerLoader } from "@/components/shared/equalizer-loader";
 import { JobHealthBanner } from "@/components/shared/job-health-banner";
+import { PayrollReadinessFlag } from "@/components/shared/payroll-readiness-flag";
 import { EmployeePicker, LazyEmployeePicker, pushEmployeeIntoCache, type PickerEmployee } from "@/components/shared/employee-picker";
 import { useUserRole } from "@/lib/auth/use-user-role";
+import { canUseTimeclock, openTimeclock } from "@/lib/timeclock/open";
 import { appendJobAuditLine } from "@/lib/jobs/job-notes-log";
 
 // Picker selection — always anchored on job_requests ("job:<jobId>").
@@ -698,7 +700,9 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
     try {
       const slots = await loadJobCrewSlots(pickerKey);
       if (slots.length === 0) {
-        alert("This job has no per-day crew assignments yet. Add them on the Job Request → Assigned Crew tab first.");
+        // Name the job: the usual cause is being on a different job than you think.
+        const jobLabel = [currentJob?.jobNo, currentJob?.eventName].filter(Boolean).join(" — ") || "This job";
+        alert(`${jobLabel}\n\nNo crew is assigned to this job yet. Check that it's the right job, or add crew on its Assigned Crew tab.`);
         return;
       }
       // Dedupe key — same employee on same day + same shift counts as one row.
@@ -936,11 +940,13 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
     }
   }
 
-  // Copy every entry from the previous day-group into the given day. New rows
-  // get fresh ids, workDate/endDate retargeted to the current day, status
-  // reset to 'submitted', invoice binding cleared, and holiday flags
-  // recomputed from the target day's holiday status. Matches the pattern on
-  // job-request crew assignments (the "Copy ↑" button there).
+  // Copy every PERSON from the previous day-group into the given day. New rows
+  // get fresh ids, workDate/endDate retargeted to the target day, invoice /
+  // payroll / staff-app state cleared, and holiday flags recomputed from the
+  // target day. Actual times start BLANK and the row is 'planned' — copying
+  // one day's actual times onto another day would invent hours nobody
+  // recorded (same rule as Add Crew from Job). Mirrors the "Copy ↑" button on
+  // job-request crew assignments.
   function duplicateDay(sourceDay: string, targetDay: string) {
     if (!timesheet) return;
     const sourceRows = timesheet.rows.filter((r) => (r.workDate || "no-date") === sourceDay);
@@ -948,7 +954,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
       alert(`${sourceDay} has no entries to copy.`);
       return;
     }
-    if (!confirm(`Copy ${sourceRows.length} entr${sourceRows.length === 1 ? "y" : "ies"} from ${sourceDay} to ${targetDay}?`)) return;
+    if (!confirm(`Copy ${sourceRows.length} ${sourceRows.length === 1 ? "person" : "people"} from ${sourceDay} to ${targetDay}? Times start blank.`)) return;
     const isHol = targetDay !== "no-date" && holidayDateSet.has(targetDay);
     const stamp = Date.now();
     const copies = sourceRows.map((r, i) => computeTimeEntry({
@@ -958,8 +964,15 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
       endDate:  targetDay === "no-date" ? undefined : targetDay,
       isHoliday: isHol,
       holidayMultiplier: isHol ? effectiveHolidayMultiplier : null,
-      status: "submitted",
+      timeIn1: "", timeOut1: "", timeIn2: "", timeOut2: "",
+      mealBreak1Minutes: 0, mealBreak2Minutes: 0,
+      status: "planned",
       invoiceLineId: null,
+      payrollRunId: null,
+      userId: null,
+      staffFinalized: false,
+      staffFinalizedAt: null,
+      payrollDailyRulesExempt: false,
     }));
     persist({ ...timesheet, rows: [...timesheet.rows, ...copies] });
     // Force-expand the target day so the operator sees the freshly-copied
@@ -1476,7 +1489,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
             <strong>⚠ No shifts defined on this job.</strong>
             <div className="muted" style={{ marginTop: 4, fontSize: 12 }}>
               The Shift dropdown is hidden because there's nothing to pick.
-              Payroll's daily rules (5-hour minimum, round-up) will group by
+              Payroll's 5-hour daily minimum will group by
               position instead of by shift. Multi-shift days
               (morning call + load-out) won't get separate 5-hour minimums.
               Open the job request and set up shifts on the <strong>Shifts</strong> tab
@@ -1488,11 +1501,20 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
           <button
             onClick={addCrewFromJob}
             disabled={!timesheet || addingCrew}
-            title="Seed one row per scheduled assignment from the Job Request → Assigned Crew tab. Actual times start blank — select rows and use “Copy Planned” to pre-fill."
+            title="Seed one row per scheduled assignment from the Job Request → Assigned Crew tab. Actual times start blank — enter the times actually worked."
           >
             {addingCrew ? "Loading…" : "Add Crew from Job"}
           </button>
           <button className="secondary" onClick={addManualCrew} disabled={!timesheet}>+ Add Crew Member</button>
+          {canUseTimeclock(viewerRole) && (
+            <button
+              className="secondary"
+              onClick={() => openTimeclock(currentJob?.id)}
+              title="Open the on-site Time Clock in its own tab, on this job"
+            >
+              ⏱️ Time Clock
+            </button>
+          )}
           {timesheet && timesheet.rows.length > 0 && (
             <>
               <span style={{ flex: 1 }} />
@@ -1581,8 +1603,9 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
 
       <JobHealthBanner
         jobRequestId={currentJob?.id}
-        categories={["rate_card", "job", "timesheet"]}
+        categories={["rate_card", "job", "crew", "timesheet", "payroll"]}
         pageContext="timesheet"
+        refreshKey={(timesheet?.rows ?? []).map((r) => r.employeeKey ?? "").join("|")}
       />
 
       <div className="invoice-shell">
@@ -1878,6 +1901,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                               }}
                             />
                             {unlinked ? <div className="unlinked-hint">⚠ Link an employee to enable this row</div> : null}
+                            <PayrollReadinessFlag employeeKey={row.employeeKey} />
                             </div>
                           </>
                         )}
@@ -2156,7 +2180,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                             }}
                             title={row.payrollRunId
                               ? `Locked by payroll run ${row.payrollRunId} — its hours are already calculated. Void the run to change this.`
-                              : "Worker arrived late and forfeits the 5-hour minimum for this shift. Pays exact hours worked — no minimum, no round-up."}
+                              : "Worker arrived late and forfeits the 5-hour minimum for this shift. Pays exact hours worked — no minimum."}
                           >
                             <input
                               type="checkbox"

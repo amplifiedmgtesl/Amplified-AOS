@@ -178,7 +178,7 @@ export type TimeEntry = {
   // Payroll daily-rules exemption (migration 20260804a). Set by anyone with
   // timekeeping access when a worker arrives late and forfeits the 5-hour
   // minimum for that shift. ORed with the parent job's flag at payroll
-  // snapshot time; an exempt row pays exact hours (no floor, no round-up).
+  // snapshot time; an exempt row pays exact hours (no floor).
   // Written through setEntryPayrollExempt — NOT through the timesheet
   // autosave, which skips staff-submitted rows.
   payrollDailyRulesExempt?: boolean;
@@ -452,14 +452,14 @@ export type PayrollRunEntry = {
   otHours: number;
   dtHours: number;
   totalHours: number;
-  /** PAY hours — Connor's payroll rules applied (5hr min, round up, weekly
+  /** PAY hours — Connor's payroll rules applied (5hr min, weekly
    *  40hr spill). totalPay is computed from these, not from std/ot/dt. */
   payStdHours: number;
   payOtHours: number;
   payDtHours: number;
   payTotalHours: number;
   /** Human-readable note about which rules adjusted the pay buckets,
-   *  e.g. "5hr min applied; 6.5→7 rounded; +2hr weekly OT spill". */
+   *  e.g. "5hr min applied; +2hr weekly OT spill". */
   payAdjustmentReason?: string;
   stdRate: number;
   otRate: number;
@@ -509,8 +509,8 @@ export type JobRequest = {
   // (effective-date-aware lookup keyed off client_id + request_date).
   rateCardProfileId?: string;
   /** Payroll daily-rules exemption (migration 20260804a). When true, every
-   *  timesheet entry against this job skips the 5-hour minimum AND the
-   *  round-up to a whole hour — it pays exact hours worked. Set on the
+   *  timesheet entry against this job skips the 5-hour minimum — it pays
+   *  exact hours worked. Set on the
    *  internal/generic job coordinators log their own time against. */
   payrollDailyRulesExempt?: boolean;
 };
@@ -538,6 +538,15 @@ export type JobRequestDay = {
   /** Operator-flagged holiday. Source of truth; snapshotted into quote_days
    *  and invoice_days on draft creation (Phase 2/3). 2.0× rate at calc time. */
   isHoliday: boolean;
+  /** How the day is paid (and, later, billed): a flat block of
+   *  `dayRateHours`, or clock time. Payroll reads this for any role the
+   *  quote doesn't price per specialty — see lib/store/payroll-day-rate.ts.
+   *  Never NULL in the DB since 20261006a; undefined here means "not loaded
+   *  yet" and saves as hourly. */
+  rateMode?: "day" | "hourly";
+  /** Hours a Day Rate day pays per worker. Required when rateMode is "day"
+   *  (DB check). Deliberately separate from expectedHours. */
+  dayRateHours?: number;
 };
 
 export type JobRequestCrewNeed = {
@@ -663,6 +672,17 @@ export type EmployeeRecord = {
    *  Surfaced on the payroll-run CSV export so Rippling can match each
    *  row to its employee record. Most employees won't have one. */
   ripplingEmployeeId?: number | null;
+  /** Latest website application (backlog #121). Read-only here: written by
+   *  the JotForm webhook / one-time load, never by employeeToRow. */
+  appliedAt?: string;
+  jotformSubmissionId?: string;
+  smsConsent?: boolean | null;
+  /** Sent to Paychex by AOS (Onboarding / profile). With no Payroll ID yet,
+   *  it means Paychex emailed the invite and they're finishing setup. */
+  paychexWorkerId?: string;
+  paychexInvitedAt?: string;
+  /** What they typed on that application (email, phone, address). */
+  applicationContact?: { email?: string; phone?: string; address?: string } | null;
 };
 
 
@@ -758,6 +778,8 @@ export type Profile = {
   employeeKey: string | null;
   fullName: string;
   email: string;
+  /** Onboarding screen whatever the role (profiles.can_onboard). */
+  canOnboard?: boolean;
   // contact info (phone, address, city, state) lives on the employee record
 };
 

@@ -11,7 +11,8 @@ import { loadQuotes, resolveRateCardForJob } from "@/lib/store/quotes";
 import { loadInvoices } from "@/lib/store/invoices";
 import { getRateCardProfiles, getSpecialties } from "@/lib/store/db";
 import type { JobRequest, TimeEntry } from "@/lib/store/types";
-import type { Finding, HealthContext } from "./types";
+import type { CaptureLite, Finding, HealthContext, HealthEmployee } from "./types";
+import { loadComponentMap, loadPayrollExportSettings } from "@/lib/store/payroll-export-settings";
 import { CHECKS } from "./registry";
 
 async function loadTimesheetEntriesForJob(jobId: string): Promise<TimeEntry[]> {
@@ -65,6 +66,54 @@ async function loadTimesheetEntriesForJob(jobId: string): Promise<TimeEntry[]> {
   } as TimeEntry));
 }
 
+// Which kiosk punches were captured for these entries. Chunked so a big job
+// can't hit the request size / 1000-row limits.
+async function loadCapturesForEntries(entryIds: string[]): Promise<CaptureLite[]> {
+  const out: CaptureLite[] = [];
+  for (let i = 0; i < entryIds.length; i += 200) {
+    const { data, error } = await supabase
+      .from("timesheet_captures")
+      .select("timesheet_entry_id, actual_in1, actual_out1, actual_in2, actual_out2")
+      .in("timesheet_entry_id", entryIds.slice(i, i + 200));
+    if (error) {
+      console.error("[job-health] loadCapturesForEntries:", error);
+      return out;
+    }
+    for (const r of data ?? []) {
+      out.push({
+        timesheetEntryId: r.timesheet_entry_id,
+        in1: !!r.actual_in1, out1: !!r.actual_out1, in2: !!r.actual_in2, out2: !!r.actual_out2,
+      });
+    }
+  }
+  return out;
+}
+
+// Payroll ID + employment type for the people on this job, straight from the
+// DB (not the app cache) so a Payroll ID added a moment ago counts.
+async function loadEmployeesForHealth(keys: string[]): Promise<Map<string, HealthEmployee>> {
+  const m = new Map<string, HealthEmployee>();
+  const ids = [...new Set(keys.filter(Boolean))];
+  for (let i = 0; i < ids.length; i += 200) {
+    const { data, error } = await supabase
+      .from("employees")
+      .select("employee_key, full_name, first_name, last_name, rippling_employee_id, employment_type")
+      .in("employee_key", ids.slice(i, i + 200));
+    if (error) {
+      console.error("[job-health] loadEmployeesForHealth:", error);
+      throw error; // caller turns this into payrollDataLoaded = false
+    }
+    for (const r of data ?? []) {
+      m.set(r.employee_key, {
+        name: (r.full_name || [r.first_name, r.last_name].filter(Boolean).join(" ") || r.employee_key).trim(),
+        payrollId: r.rippling_employee_id == null ? null : Number(r.rippling_employee_id),
+        employmentType: r.employment_type ?? null,
+      });
+    }
+  }
+  return m;
+}
+
 export async function buildHealthContext(jobRequest: JobRequest): Promise<HealthContext> {
   const jobId = jobRequest.id;
   const [
@@ -87,6 +136,16 @@ export async function buildHealthContext(jobRequest: JobRequest): Promise<Health
     loadTimesheetEntriesForJob(jobId),
   ]);
 
+  const employeeKeys = [
+    ...assignments.map((a) => a.employeeKey ?? ""),
+    ...timesheetEntries.map((e) => e.employeeKey ?? ""),
+  ];
+  const [employeesByKey, payrollComponents, payrollSettings] = await Promise.all([
+    loadEmployeesForHealth(employeeKeys).catch(() => null),
+    loadComponentMap().catch(() => null),
+    loadPayrollExportSettings().catch(() => null),
+  ]);
+
   // The lightweight rate card returned by resolveRateCardForJob doesn't carry
   // the typed RateRow array — look the full profile up from the in-memory
   // cache for that shape. Falls back to null if cache miss.
@@ -97,6 +156,8 @@ export async function buildHealthContext(jobRequest: JobRequest): Promise<Health
     : rateCard
     ? "effective_lookup"
     : "none";
+
+  const captures = await loadCapturesForEntries(timesheetEntries.map((e) => e.id));
 
   return {
     jobRequest,
@@ -110,6 +171,12 @@ export async function buildHealthContext(jobRequest: JobRequest): Promise<Health
     invoices,
     timesheetEntries,
     specialties: getSpecialties(),
+    captures,
+    now: new Date(),
+    employeesByKey: employeesByKey ?? new Map(),
+    payrollComponents,
+    payrollCompanyId: payrollSettings ? payrollSettings.companyId : null,
+    payrollDataLoaded: employeesByKey != null,
   };
 }
 

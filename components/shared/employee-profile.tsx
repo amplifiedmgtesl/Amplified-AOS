@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { appliedDifferences, EMPLOYEE_APPLICATION_FORM_ID } from "@/lib/jotform/application";
+import ProfilePaychex from "@/components/shared/profile-paychex";
 import {
   deleteEmployee,
   loadDeletedEmployeeKeys,
@@ -22,6 +24,12 @@ import { US_STATES } from "@/lib/constants";
 import type { EmployeeRecord } from "@/lib/store/types";
 import { useRouter } from "next/navigation";
 
+// "Applied with: …" under Phone / Email, same look as on Onboarding.
+const APPLIED_NOTE: React.CSSProperties = {
+  display: "block", background: "none", border: 0, padding: "2px 0 0", fontSize: 12,
+  color: "var(--accent, #2563eb)", cursor: "pointer", textAlign: "left", overflowWrap: "anywhere",
+};
+
 function activeEmployees() {
   const deleted = new Set(loadDeletedEmployeeKeys());
   return loadEmployees().filter((e) => !deleted.has(e.employeeKey));
@@ -30,7 +38,10 @@ function activeEmployees() {
 // Common employment-type choices + any distinct values already saved in the
 // directory. Lets the profile dropdown pick from a clean list while still
 // honoring any legacy values that happen to exist.
-const COMMON_EMPLOYMENT_TYPES = ["Employee", "Contractor", "W2", "1099", "Full-Time", "Part-Time", "Seasonal"];
+// Exactly two values (20261012a normalizes anything else on save). "Employee"
+// means W-2: weekly overtime applies and the Paychex export sends the W-2 pay
+// component. Everyone else is a contractor.
+const EMPLOYMENT_TYPES = ["Employee", "Contractor"];
 
 /**
  * Standalone employee profile — the full-page detail view for one employee,
@@ -63,14 +74,6 @@ export default function EmployeeProfile({
   const employees = useMemo(() => activeEmployees(), [refreshKey]);
   const activeEmployee = employees.find((e) => e.employeeKey === employeeKey) || null;
 
-  const types = useMemo(
-    () => Array.from(new Set(employees.map((e) => e.employmentType || "").filter(Boolean))).sort(),
-    [employees],
-  );
-  const employmentTypeOptions = useMemo(
-    () => Array.from(new Set([...COMMON_EMPLOYMENT_TYPES, ...types])).sort(),
-    [types],
-  );
 
   // Load this employee's documents when the selection changes.
   useEffect(() => {
@@ -183,6 +186,10 @@ export default function EmployeeProfile({
     );
   }
 
+  // Where their website application has a different email/phone (#121).
+  const appliedDiff = appliedDifferences(
+    { email: activeEmployee.email || "", phone: activeEmployee.phone || "" }, activeEmployee.applicationContact);
+
   return (
     <div className="grid">
       <div className="action-row hide-print" style={{ justifyContent: "space-between", alignItems: "center" }}>
@@ -211,18 +218,32 @@ export default function EmployeeProfile({
             <div><small>Full Name</small><input value={activeEmployee.fullName} onChange={(e)=>updateActiveField("fullName", e.target.value)} /></div>
             <div><small>First Name</small><input value={activeEmployee.firstName} onChange={(e)=>updateActiveField("firstName", e.target.value)} /></div>
             <div><small>Last Name</small><input value={activeEmployee.lastName} onChange={(e)=>updateActiveField("lastName", e.target.value)} /></div>
-            <div><small>Phone</small><input value={activeEmployee.phone || ""} onChange={(e)=>updateActiveField("phone", e.target.value)} /></div>
-            <div><small>Email</small><input value={activeEmployee.email || ""} onChange={(e)=>updateActiveField("email", e.target.value)} /></div>
+            <div><small>Phone</small><input value={activeEmployee.phone || ""} onChange={(e)=>updateActiveField("phone", e.target.value)} />
+              {appliedDiff.phone && (
+                <button type="button" title="From their website application. Click to use it instead."
+                  style={APPLIED_NOTE} onClick={() => updateActiveField("phone", appliedDiff.phone!)}>
+                  Applied with: {appliedDiff.phone}
+                </button>
+              )}</div>
+            <div><small>Email</small><input value={activeEmployee.email || ""} onChange={(e)=>updateActiveField("email", e.target.value)} />
+              {appliedDiff.email && (
+                <button type="button" title="From their website application. Click to use it instead."
+                  style={APPLIED_NOTE} onClick={() => updateActiveField("email", appliedDiff.email!)}>
+                  Applied with: {appliedDiff.email}
+                </button>
+              )}</div>
             <div style={{ gridColumn: "1 / -1" }}><small>Address</small><input value={activeEmployee.address || ""} onChange={(e)=>updateActiveField("address", e.target.value)} placeholder="Street address (and apt/suite if applicable)" /></div>
             <div><small>City</small><input value={activeEmployee.city || ""} onChange={(e)=>updateActiveField("city", e.target.value)} /></div>
             <div><small>State</small><select value={activeEmployee.stateCode || ""} onChange={(e)=>updateActiveField("stateCode", e.target.value)}><option value="">— Select —</option>{US_STATES.map((s)=><option key={s} value={s}>{s}</option>)}</select></div>
             <div><small>Zip</small><input value={activeEmployee.zip || ""} onChange={(e)=>updateActiveField("zip", e.target.value)} /></div>
             <div><small>Status</small><input value={activeEmployee.status || ""} onChange={(e)=>updateActiveField("status", e.target.value)} /></div>
             <div>
-              <small>Employment Type</small>
+              <small title="Employee = W-2 (weekly overtime applies; paid as an employee in Paychex). Contractor = 1099.">Employment Type</small>
               <select value={activeEmployee.employmentType || ""} onChange={(e)=>updateActiveField("employmentType", e.target.value)}>
-                <option value="">— Select —</option>
-                {employmentTypeOptions.map((t) => <option key={t} value={t}>{t}</option>)}
+                {!EMPLOYMENT_TYPES.includes(activeEmployee.employmentType || "") && (
+                  <option value={activeEmployee.employmentType || ""}>{activeEmployee.employmentType ? `${activeEmployee.employmentType} (old — pick one)` : "— Select —"}</option>
+                )}
+                {EMPLOYMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
               </select>
             </div>
             <div>
@@ -236,8 +257,8 @@ export default function EmployeeProfile({
               />
             </div>
             <div>
-              <small title="Rippling employee number. Used by the payroll CSV export to match this person to their Rippling pay run row. Leave blank if not in Rippling.">
-                Rippling Emp No
+              <small title="This person's Paychex worker number (the same numbers Rippling used). The Paychex payroll export matches on this — anyone without one is left out of the file.">
+                Payroll ID
               </small>
               <input
                 type="number"
@@ -251,8 +272,25 @@ export default function EmployeeProfile({
                 placeholder="(none)"
               />
             </div>
+            {activeEmployee.appliedAt && (
+              <div>
+                <small title="Their latest application on the website (JotForm). The link opens it, with the résumé, for anyone signed in to JotForm.">Applied on website</small>
+                <div style={{ padding: "6px 0" }}>
+                  {activeEmployee.jotformSubmissionId
+                    ? <a href={`https://www.jotform.com/inbox/${EMPLOYEE_APPLICATION_FORM_ID}/${activeEmployee.jotformSubmissionId}`} target="_blank" rel="noreferrer">{activeEmployee.appliedAt}</a>
+                    : activeEmployee.appliedAt}
+                  {activeEmployee.smsConsent != null && (
+                    <span className="muted" title="Their answer to the text-message question on the application"> · Texts: {activeEmployee.smsConsent ? "Yes" : "No"}</span>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
+
+        {/* Paychex: Add to Paychex / Sync from Paychex, duplicates. Admins
+            only, so no Paychex call is made for anyone else. */}
+        {viewerRole === "admin" && <ProfilePaychex key={activeEmployee.employeeKey} employee={activeEmployee} />}
 
         {/* ─── Pay Rate Override (admin-only) ──────────────────────────
             These values override the rate-card default for this employee

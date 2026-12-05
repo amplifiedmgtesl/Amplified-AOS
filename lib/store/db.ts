@@ -567,46 +567,64 @@ export interface StaffEntryReviewRow {
   payrollRunId: string | null;
 }
 
+// Run an `.in()` lookup in chunks — thousands of ids in one GET overflow the
+// URL, and a single response is still capped at 1000 rows.
+async function selectInChunks(table: string, columns: string, column: string, ids: string[]): Promise<{ data: any[]; error: any }> {
+  const CHUNK = 200;
+  let all: any[] = [];
+  for (let i = 0; i < ids.length; i += CHUNK) {
+    const { data, error } = await supabase.from(table).select(columns).in(column, ids.slice(i, i + CHUNK));
+    if (error) return { data: all, error };
+    all = all.concat(data ?? []);
+  }
+  return { data: all, error: null };
+}
+
 export async function getAllStaffReviewEntries(): Promise<StaffEntryReviewRow[]> {
-  const { data, error } = await supabase
-    .from("timesheet_entries")
-    .select(`
-      id, work_date, position, position_id, specialty_id, shift_id, first_name, last_name, email, employee_key, user_id,
-      job_sheet_id, job_id, invoice_line_id, timesheet_id, time_in1, time_out1, time_in2, time_out2,
-      meal_break_1_minutes, meal_break_2_minutes,
-      std_hours, ot_hours, dt_hours, total_hours, bill_total,
-      status, notes, updated_at
-    `)
-    .order("updated_at", { ascending: false });
-  if (error) { console.error("[db] getAllStaffReviewEntries:", error); return []; }
+  // Supabase caps a select at 1000 rows; timesheet_entries is well past that,
+  // so a single query silently dropped everything but the 1000 most recently
+  // updated entries. Page through all of them.
+  const PAGE = 1000;
+  let data: any[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const { data: page, error } = await supabase
+      .from("timesheet_entries")
+      .select(`
+        id, work_date, position, position_id, specialty_id, shift_id, first_name, last_name, email, employee_key, user_id,
+        job_sheet_id, job_id, invoice_line_id, timesheet_id, time_in1, time_out1, time_in2, time_out2,
+        meal_break_1_minutes, meal_break_2_minutes,
+        std_hours, ot_hours, dt_hours, total_hours, bill_total,
+        status, notes, updated_at
+      `)
+      .order("updated_at", { ascending: false })
+      .order("id", { ascending: true })
+      .range(from, from + PAGE - 1);
+    if (error) { console.error("[db] getAllStaffReviewEntries:", error); return []; }
+    data = data.concat(page ?? []);
+    if (!page || page.length < PAGE) break;
+  }
 
   // Lookup: which entries are currently in a payroll run? Used to badge
   // them as locked in the review UI.
-  const entryIds = (data ?? []).map((r: any) => r.id);
+  const entryIds = data.map((r: any) => r.id);
   const payrollRunByEntry = new Map<string, string>();
   if (entryIds.length > 0) {
-    const { data: pre, error: preErr } = await supabase
-      .from("payroll_run_entries")
-      .select("timesheet_entry_id, payroll_run_id")
-      .in("timesheet_entry_id", entryIds);
+    const { data: pre, error: preErr } = await selectInChunks("payroll_run_entries", "timesheet_entry_id, payroll_run_id", "timesheet_entry_id", entryIds);
     if (preErr) { console.error("[db] getAllStaffReviewEntries payroll lookup:", preErr); }
-    for (const r of pre ?? []) payrollRunByEntry.set((r as any).timesheet_entry_id, (r as any).payroll_run_id);
+    for (const r of pre) payrollRunByEntry.set((r as any).timesheet_entry_id, (r as any).payroll_run_id);
   }
 
-  const jobIds = Array.from(new Set((data ?? []).map((r: any) => r.job_sheet_id).filter(Boolean)));
+  const jobIds = Array.from(new Set(data.map((r: any) => r.job_sheet_id).filter(Boolean))) as string[];
   const jobMap = new Map<string, { client: string; eventName: string; date: string }>();
   if (jobIds.length > 0) {
-    const { data: jobs, error: jobsErr } = await supabase
-      .from("job_sheets")
-      .select("id, client, event_name, date")
-      .in("id", jobIds);
+    const { data: jobs, error: jobsErr } = await selectInChunks("job_sheets", "id, client, event_name, date", "id", jobIds);
     if (jobsErr) { console.error("[db] getAllStaffReviewEntries jobs:", jobsErr); }
-    for (const j of (jobs ?? []) as any[]) {
+    for (const j of jobs as any[]) {
       jobMap.set(j.id, { client: j.client ?? "", eventName: j.event_name ?? "", date: j.date ?? "" });
     }
   }
 
-  return (data ?? []).map((r: any) => ({
+  return data.map((r: any) => ({
     id: r.id,
     workDate: r.work_date ?? null,
     position: r.position ?? "",
@@ -972,13 +990,61 @@ export function getDeletedEmployeeKeys() { return _cache.deletedEmployeeKeys; }
 // callers, and its un-awaited per-row sync was the same FK-race shape that
 // lost Brent's entries. Use upsertEmployee (awaitable) or bulkUpsertEmployees.
 
-export function upsertEmployee(row: EmployeeRecord): Promise<{ error: unknown | null }> {
+export function upsertEmployee(input: EmployeeRecord): Promise<{ error: unknown | null }> {
+  // The DB normalizes employment_type to Employee/Contractor on every write
+  // (20261012a); mirror that here so the cache doesn't show a blank type the
+  // database no longer has.
+  const isEmployee = ["employee", "w2", "w-2", "w 2", "staff"].includes((input.employmentType ?? "").trim().toLowerCase());
+  const row: EmployeeRecord = isEmployee
+    ? { ...input, employmentType: "Employee", type: "staff" }
+    : { ...input, employmentType: "Contractor", type: "contractor" };
   _cache.employees = [..._cache.employees.filter((r) => r.employeeKey !== row.employeeKey), row];
   // Returns the sync promise so callers that are about to write rows
   // referencing this employee_key (FK) can await the insert commit first.
   // Timekeeping's inline-create raced this against the timesheet_entries
   // upsert and lost entire autosave batches to 23503 (2026-06-11, Brent).
   return sync("employees", employeeToRow(row, false));
+}
+
+/** Update just these columns (Onboarding screen) — never a full-row upsert
+ *  from a possibly stale cache copy. Keeps the cache entry in step. */
+export async function patchEmployeeFields(
+  employeeKey: string,
+  patch: { email?: string; phone?: string; employmentType?: "Employee" | "Contractor"; fullName?: string; firstName?: string; lastName?: string },
+): Promise<{ error: unknown | null }> {
+  const row: Record<string, unknown> = {};
+  if (patch.fullName !== undefined) row.full_name = patch.fullName.trim();
+  if (patch.firstName !== undefined) row.first_name = patch.firstName.trim();
+  if (patch.lastName !== undefined) row.last_name = patch.lastName.trim();
+  if (patch.email !== undefined) row.email = patch.email.trim() || null;
+  if (patch.phone !== undefined) row.phone = patch.phone.trim() || null;
+  if (patch.employmentType !== undefined) row.employment_type = patch.employmentType;
+  const { error } = await supabase.from("employees").update(row).eq("employee_key", employeeKey);
+  if (error) return { error };
+  _cache.employees = _cache.employees.map((e) => e.employeeKey !== employeeKey ? e : {
+    ...e,
+    ...(patch.fullName !== undefined ? { fullName: patch.fullName.trim() } : {}),
+    ...(patch.firstName !== undefined ? { firstName: patch.firstName.trim() } : {}),
+    ...(patch.lastName !== undefined ? { lastName: patch.lastName.trim() } : {}),
+    ...(patch.email !== undefined ? { email: patch.email.trim() } : {}),
+    ...(patch.phone !== undefined ? { phone: patch.phone.trim() } : {}),
+    ...(patch.employmentType !== undefined
+      ? { employmentType: patch.employmentType, type: patch.employmentType === "Employee" ? "staff" as const : "contractor" as const }
+      : {}),
+  });
+  return { error: null };
+}
+
+/** Merge two employee records with the merge_employee DB function (admins
+ *  only; moves all history, backs up and deletes the duplicate), then drop
+ *  the duplicate from the cache and reload the kept record. */
+export async function mergeEmployees(dupKey: string, keepKey: string): Promise<{ error: string | null; result?: any }> {
+  const { data, error } = await supabase.rpc("merge_employee", { p_dup: dupKey, p_keep: keepKey });
+  if (error) return { error: error.message };
+  _cache.employees = _cache.employees.filter((e) => e.employeeKey !== dupKey);
+  const { data: kept } = await supabase.from("employees").select("*").eq("employee_key", keepKey).maybeSingle();
+  if (kept) _cache.employees = [..._cache.employees.filter((e) => e.employeeKey !== keepKey), rowToEmployee(kept)];
+  return { error: null, result: data };
 }
 
 export function markEmployeeDeleted(employeeKey: string) {
@@ -1057,6 +1123,106 @@ export function upsertRateCardProfile(profile: RateCardProfile) {
   _cache.rateCardProfiles = next;
   sync("rate_card_profiles", rateCardProfileToRow(profile));
   syncRateCardProfileRows(profile);
+}
+
+/** Copy a rate card for one job: same bill + pay rates, the job's client,
+ *  and NO effective date (a dated client card can be picked by Auto for every
+ *  unpinned job of that client). Pins the copy to the job when `jobId` is
+ *  given. Awaited end to end so the pin never points at a missing card.
+ *  Returns the new card id, or an error message. */
+export async function copyRateCardForJob(opts: {
+  sourceId: string;
+  clientId: string | null;
+  clientName: string;
+  name: string;
+  jobId?: string;
+}): Promise<{ id: string } | { error: string }> {
+  const [profRes, rowsRes, namesRes] = await Promise.all([
+    supabase.from("rate_card_profiles").select("*").eq("id", opts.sourceId).maybeSingle(),
+    supabase.from("rate_card_profile_rows").select("*").eq("profile_id", opts.sourceId).order("sort_order"),
+    supabase.from("rate_card_profiles").select("name").eq("client_name", opts.clientName),
+  ]);
+  if (profRes.error || !profRes.data) return { error: "Could not read the rate card to copy." };
+  if (rowsRes.error) return { error: "Could not read the rate card's rows." };
+  const src = profRes.data;
+  // Unique name per client (DB constraint: client_id + lower(name) + effective_date).
+  const taken = new Set((namesRes.data ?? []).map((r: any) => String(r.name ?? "").trim().toLowerCase()));
+  let name = opts.name.trim();
+  for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${opts.name.trim()} (${n})`;
+  const id = `ratecard-${Date.now()}`;
+  const now = new Date().toISOString();
+  const { error: insErr } = await supabase.from("rate_card_profiles").insert({
+    id,
+    client_id: opts.clientId,
+    client_name: opts.clientName,
+    name,
+    effective_date: null,
+    rows: src.rows,
+    terms: src.terms,
+    holiday_multiplier: src.holiday_multiplier ?? 2.0,
+    created_at: now,
+    updated_at: now,
+  });
+  if (insErr) {
+    console.error("[db] copyRateCardForJob profile:", insErr);
+    return { error: "Could not create the copy — try again." };
+  }
+  const newRows = (rowsRes.data ?? []).map((r: any, idx: number) => {
+    const { id: _old, profile_id: _p, created_at: _c, updated_at: _u, ...rest } = r;
+    return { ...rest, id: `${id}_${idx}`, profile_id: id };
+  });
+  if (newRows.length > 0) {
+    const { error: rowErr } = await supabase.from("rate_card_profile_rows").insert(newRows);
+    if (rowErr) {
+      console.error("[db] copyRateCardForJob rows:", rowErr);
+      await supabase.from("rate_card_profiles").delete().eq("id", id);
+      return { error: "Could not copy the rate card's rows — try again." };
+    }
+  }
+  const created = rowToRateCardProfile(
+    { ...src, id, client_id: opts.clientId, client_name: opts.clientName, name, effective_date: null, created_at: now, updated_at: now },
+    newRows,
+  );
+  _cache.rateCardProfiles = [..._cache.rateCardProfiles, created].sort(
+    (a, b) => a.clientName.localeCompare(b.clientName),
+  );
+  if (opts.jobId) {
+    const { error: pinErr } = await supabase
+      .from("job_requests")
+      .update({ rate_card_profile_id: id })
+      .eq("id", opts.jobId);
+    if (pinErr) {
+      console.error("[db] copyRateCardForJob pin:", pinErr);
+      return { error: "Copy made, but it couldn't be set on the job — pick it in Rate card and save." };
+    }
+    _cache.jobRequests = _cache.jobRequests.map((j) =>
+      j.id === opts.jobId ? { ...j, rateCardProfileId: id } : j,
+    );
+  }
+  return { id };
+}
+
+/** Jobs using a rate card: pinned to it, or quoted on it. `quoted` counts
+ *  the ones past Lead or with a quote — changing the card changes their rates. */
+export async function getRateCardUsage(profileId: string): Promise<{ jobs: number; quoted: number } | null> {
+  const [jobsRes, quotesRes] = await Promise.all([
+    supabase.from("job_requests").select("id, status").eq("rate_card_profile_id", profileId),
+    supabase.from("quotes").select("job_request_id, linked_job_request_id").eq("rate_card_profile_id", profileId),
+  ]);
+  if (jobsRes.error || quotesRes.error) return null;
+  const all = new Set<string>();
+  const quoted = new Set<string>();
+  for (const j of jobsRes.data ?? []) {
+    all.add(j.id);
+    if (j.status && j.status !== "lead") quoted.add(j.id);
+  }
+  for (const q of quotesRes.data ?? []) {
+    const jid = q.job_request_id ?? q.linked_job_request_id;
+    if (!jid) continue;
+    all.add(jid);
+    quoted.add(jid);
+  }
+  return { jobs: all.size, quoted: quoted.size };
 }
 
 function syncRateCardProfileRows(profile: RateCardProfile) {
@@ -1458,6 +1624,12 @@ function rowToEmployee(r: any): EmployeeRecord {
     payOtRate:  r.pay_ot_rate  == null ? null : Number(r.pay_ot_rate),
     payDtRate:  r.pay_dt_rate  == null ? null : Number(r.pay_dt_rate),
     ripplingEmployeeId: r.rippling_employee_id == null ? null : Number(r.rippling_employee_id),
+    appliedAt: r.applied_at ? String(r.applied_at).slice(0, 10) : undefined,
+    jotformSubmissionId: r.jotform_submission_id ?? undefined,
+    smsConsent: r.sms_consent ?? null,
+    paychexWorkerId: r.paychex_worker_id ?? undefined,
+    paychexInvitedAt: r.paychex_invited_at ?? undefined,
+    applicationContact: r.application_contact ?? null,
   };
 }
 

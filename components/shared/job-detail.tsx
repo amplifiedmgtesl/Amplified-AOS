@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { upsertJobRequest, deleteJobRequest, loadJobRequests, setJobPayrollExempt } from "@/lib/store/app-store";
+import { upsertJobRequest, deleteJobRequest, loadJobRequests, setJobPayrollExempt, setActiveJob, copyRateCardForJob } from "@/lib/store/app-store";
 import { createDraftFromJob, pickRateCardForJob, loadJobQuoteState } from "@/lib/store/quotes";
 import { googleCalendarLink } from "@/lib/store/calendar";
 import { timeOptions } from "@/lib/store/timekeeping";
@@ -89,6 +89,10 @@ export default function JobDetail({
     if (target) {
       setForm({ ...target });
       setNotFound(false);
+      // Timekeeping reopens the active job, so the job you're looking at is the
+      // one it opens to, even from the left menu. Cancelled jobs aren't in
+      // Timekeeping's job list, so they never become the active one.
+      if (target.status !== "cancelled") setActiveJob(target.id);
       if (typeof window !== "undefined") {
         const wantTab = new URLSearchParams(window.location.search).get("tab");
         if (wantTab === "daily" || wantTab === "crew" || wantTab === "shifts" || wantTab === "attachments" || wantTab === "health") {
@@ -174,7 +178,10 @@ export default function JobDetail({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deleteMsg, setDeleteMsg] = useState<string | null>(null);
   const [sectionTab, setSectionTab] = useState<SectionTab>("daily");
-  const healthCounts = useJobHealthCount(editingId ? form : null, refreshKey);
+  // Bumped by the crew tab after any assignment change so the health check
+  // (payroll readiness) re-runs without a full page refresh.
+  const [crewHealthKey, setCrewHealthKey] = useState(0);
+  const healthCounts = useJobHealthCount(editingId ? form : null, refreshKey + crewHealthKey);
   const role = useUserRole();
   const isCrewLeader = role === "crew_leader";
   // Payroll gets a read-only view: every field disabled, no save/delete/quote
@@ -190,6 +197,10 @@ export default function JobDetail({
   const [openDraftId, setOpenDraftId] = useState<string | null>(null);
   const [latestIssuedId, setLatestIssuedId] = useState<string | null>(null);
   const [applicableRateCardLabel, setApplicableRateCardLabel] = useState<string>("");
+  const [applicableRateCardId, setApplicableRateCardId] = useState<string>("");
+  const [cardCopying, setCardCopying] = useState(false);
+  const [cardCopyMsg, setCardCopyMsg] = useState("");
+  const [copiedCardId, setCopiedCardId] = useState<string | null>(null);
   const [allRateCardProfiles, setAllRateCardProfiles] = useState<Array<{ id: string; name: string; client_name: string | null; effective_date: string | null }>>([]);
 
   useEffect(() => {
@@ -215,6 +226,7 @@ export default function JobDetail({
   }, [editingId, refreshKey]);
 
   useEffect(() => {
+    setApplicableRateCardId("");
     if (!form.clientId || !form.requestDate) { setApplicableRateCardLabel(""); return; }
     let cancelled = false;
     (async () => {
@@ -222,6 +234,7 @@ export default function JobDetail({
         const card = await pickRateCardForJob(form.clientId, form.requestDate);
         if (cancelled) return;
         if (!card) { setApplicableRateCardLabel("(no rate card)"); return; }
+        setApplicableRateCardId(card.id);
         const profileRes = await supabase
           .from("rate_card_profiles")
           .select("name, client_name, effective_date")
@@ -376,8 +389,52 @@ export default function JobDetail({
     setMsg("Opened Google Calendar template — click Save in Google to add the event.");
   }
 
+  // Copy the job's rate card (pinned or Auto) so this job's bill/pay rates can
+  // differ without touching a card other jobs share. Only while the job is a
+  // Lead — after that the rate card is locked.
+  async function copyCardForThisJob() {
+    const sourceId = form.rateCardProfileId || applicableRateCardId;
+    const client = form.clientId ? clientById.get(form.clientId) : undefined;
+    if (!sourceId || !client) return;
+    const source = allRateCardProfiles.find((p) => p.id === sourceId);
+    const label = liveJobNo || form.eventName || "Job";
+    setCardCopying(true);
+    setCardCopyMsg("");
+    const res = await copyRateCardForJob({
+      sourceId,
+      clientId: client.id,
+      clientName: client.name,
+      name: `${label} - ${source?.name ?? "Rate card"}`,
+      jobId: !isNew && editingId ? editingId : undefined,
+    });
+    setCardCopying(false);
+    if ("error" in res) { setCardCopyMsg(res.error); return; }
+    const { data } = await supabase
+      .from("rate_card_profiles")
+      .select("id, name, client_name, effective_date")
+      .eq("id", res.id)
+      .maybeSingle();
+    if (data) setAllRateCardProfiles((list) => [...list, data]);
+    setForm((f) => ({ ...f, rateCardProfileId: res.id }));
+    setCopiedCardId(res.id);
+  }
+
+  // Name of the card a new quote will use: the pin, else what Auto picks.
+  function quoteCardLabel(): string {
+    if (form.rateCardProfileId) {
+      const p = allRateCardProfiles.find((x) => x.id === form.rateCardProfileId);
+      return p ? [p.client_name, p.name].filter(Boolean).join(" — ") : form.rateCardProfileId;
+    }
+    return applicableRateCardLabel || "(no rate card)";
+  }
+
   async function saveAndCreateQuoteNew() {
     if (!validate()) return;
+    if (!confirm(
+      `Quote with rate card "${quoteCardLabel()}"?\n\n` +
+      `Once quoted, the job's rate card can't be changed. If this job's bill or pay rates are different, ` +
+      `Cancel and use Copy for this job first.`,
+    )) return;
     const row = buildRow();
     upsertJobRequest(row);
     try {
@@ -531,9 +588,10 @@ export default function JobDetail({
             background: "#eef5ff", border: "1px solid #b6cdf0", borderRadius: 8,
             padding: "8px 14px", marginBottom: 12, fontSize: 13, color: "#1e3a8a",
           }}>
-            🔒 This job is <strong>{statusLabel}</strong>. Status and the <strong>Assigned Crew</strong> tab
-            stay editable{form.status === "booked" ? " (booked jobs still need crew scheduling)" : ""};
-            everything else is locked. Switch back to <strong>Lead</strong> to edit other fields.
+            🔒 This job is <strong>{statusLabel}</strong>.{isCrewLocked
+              ? <> Only Status can be changed.</>
+              : <> Status, <strong>Daily Requirements</strong> and <strong>Assigned Crew</strong> stay editable; the job details above are locked.</>}
+            {" "}Switch back to <strong>Lead</strong> to edit them.
           </div>
         )}
 
@@ -667,6 +725,24 @@ export default function JobDetail({
                 );
               })}
           </select>
+          {!isLocked && form.clientId && (form.rateCardProfileId || applicableRateCardId) && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={copyCardForThisJob}
+              disabled={cardCopying}
+              style={{ fontSize: 12, padding: "2px 8px" }}
+              title="Rates different for this job? Makes a copy of this rate card just for this job and sets it here. Other jobs keep the original."
+            >
+              {cardCopying ? "Copying…" : "Copy for this job"}
+            </button>
+          )}
+          {copiedCardId && form.rateCardProfileId === copiedCardId && (
+            <a href={`/rate-card?open=${encodeURIComponent(copiedCardId)}`} target="_blank" rel="noopener noreferrer">
+              Edit rates
+            </a>
+          )}
+          {cardCopyMsg && <span style={{ color: "#c0392b" }}>{cardCopyMsg}</span>}
         </div>
         )}
 
@@ -690,7 +766,7 @@ export default function JobDetail({
           </label>
           <span className="muted" style={{ fontSize: 11 }}>
             Time booked to this job pays the exact hours worked — no 5-hour
-            floor and no round-up to a whole hour. For internal/office jobs.
+            floor. For internal/office jobs.
           </span>
           {exemptMsg && (
             <span className="badge" style={{ fontSize: 11 }}>{exemptMsg}</span>
@@ -703,7 +779,7 @@ export default function JobDetail({
             <strong>⚠ No shifts defined on this job.</strong>
             <div className="muted" style={{ marginTop: 4, fontSize: 12 }}>
               Timekeeping won't show a shift picker, and payroll's daily rules
-              (5-hour minimum, round-up) will group by position instead of by
+              (5-hour minimum) will group by position instead of by
               shift. That works for simple jobs, but multi-shift days
               (morning call + load-out, etc.) won't get separate 5-hour
               minimums. <strong>Set up shifts on the Shifts tab before
@@ -777,7 +853,11 @@ export default function JobDetail({
           {editingId && !isPayroll && (
             <button
               className="secondary"
-              onClick={() => { window.location.href = timesheetHref; }}
+              onClick={() => {
+                // Timekeeping reopens the last-picked job; make that this one.
+                setActiveJob(editingId);
+                window.location.href = timesheetHref;
+              }}
               title="Open the timesheet for this job"
             >
               Timesheet
@@ -863,7 +943,14 @@ export default function JobDetail({
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setSectionTab(t.id)}
+                  onClick={() => {
+                    setSectionTab(t.id);
+                    // Mirror the tab in the address so Help opens the right
+                    // section and a reload stays on this tab.
+                    const url = new URL(window.location.href);
+                    url.searchParams.set("tab", t.id);
+                    window.history.replaceState(window.history.state, "", url);
+                  }}
                   style={{
                     background: "transparent",
                     border: "none",
@@ -908,7 +995,7 @@ export default function JobDetail({
 
           {sectionTab === "crew" && (
             editingId
-              ? <JobRequestCrewSection jobRequestId={editingId} disabled={isCrewLocked} hideHeader />
+              ? <JobRequestCrewSection jobRequestId={editingId} disabled={isCrewLocked} hideHeader onChanged={() => setCrewHealthKey((k) => k + 1)} />
               : <div className="muted" style={{ fontSize: 13, padding: "8px 0" }}>
                   Save the job first to start assigning crew.
                 </div>
@@ -932,7 +1019,7 @@ export default function JobDetail({
 
           {sectionTab === "health" && (
             editingId
-              ? <JobHealthSection jobRequest={form} refreshKey={refreshKey} />
+              ? <JobHealthSection jobRequest={form} refreshKey={refreshKey + crewHealthKey} />
               : <div className="muted" style={{ fontSize: 13, padding: "8px 0" }}>
                   Save the job first to run the health check.
                 </div>

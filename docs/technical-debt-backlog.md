@@ -51,7 +51,7 @@ Working priority order for active/requested projects. The `#N` ids are stable la
 
 - **#32 — Surface clients that have no 3-character Code** (added 2026-08-04, John). `computeJobNo` needs four inputs — start date, end date, `clients.code`, and `event_abbr` — and returns null if the client has no code, so the job silently gets no job number. **29 of 53 prod clients have no code** (verified 2026-08-04); all 81 jobs that do have numbers belong to the 24 coded clients. v2.3.1 fixed the *symptom* — the Job # hint now names the missing code and points at the Clients screen — but the gap is only discovered one job at a time, at the moment someone wonders why a job looks unnumbered. Add a positive signal on the clients side: a "no code" chip or column on the clients list, and/or a nudge on the client detail form. Consider whether a code should be *required* for new active clients, and whether the ~29 existing uncoded clients are live accounts needing a backfill or dead/duplicate rows that should be deactivated (the list has obvious duplicates — several "Loud& Clear, Inc" variants, "Lighthouse Copy Copy" — so this pairs with a client-dedupe pass). Small UI change; the data cleanup is the bigger half.
 
-- **#33 — BUG: the job screen's "Timesheet" button doesn't open that job's timesheet** (added 2026-08-05, John). Clicking **Timesheet** on a job lands on the Timekeeping screen but showing **whatever job was last open there**, not the job you came from. **Root cause verified 2026-08-05 in code:** the button navigates to a bare route with no job id — [components/shared/job-detail.tsx](../components/shared/job-detail.tsx) line 187 builds `timesheetHref` as `/lead/timekeeping` (crew leader) or `/timekeeping`, and line 781 does `window.location.href = timesheetHref` while `editingId` (the job id) sits right there unused. Timekeeping has no deep-link input at all: [components/shared/timekeeping.tsx](../components/shared/timekeeping.tsx) reads no search params, and its `initialPicker` (~line 228) falls back to `getActiveJob()` — the sticky `aes_active_*` localStorage pointer — then the first job that happens to have a timesheet. So the destination is last-visited state, and it only *looks* right when you happen to have been on the same job before. **Fix:** pass the job explicitly (e.g. `/timekeeping?job=<id>`) and have Timekeeping seed `initialPicker` from that param, falling back to the sticky pointer when absent; it should still call `setActiveJob(jobId)` so the pointer stays in sync. ⚠ Both routes render the same component ([app/timekeeping/page.tsx](../app/timekeeping/page.tsx) and [app/lead/timekeeping/page.tsx](../app/lead/timekeeping/page.tsx) with `hideBillAlways`) — one component fix covers both, but **test the crew-leader path separately** since `/lead` uses its own layout, not AppShell. Guard the param: if the id isn't in `jobRequests` (or the role can't see it), fall back rather than rendering an empty picker. This is a concrete instance of the **"Active-pointer-in-localStorage pollution"** entry below and the same explicit-deep-link pattern #18 calls for — worth fixing in that style so it's reusable. Small, self-contained, no migration.
+- **#33 — BUG: the job screen's "Timesheet" button doesn't open that job's timesheet** (added 2026-08-05, John). Clicking **Timesheet** on a job lands on the Timekeeping screen but showing **whatever job was last open there**, not the job you came from. **Root cause verified 2026-08-05 in code:** the button navigates to a bare route with no job id — [components/shared/job-detail.tsx](../components/shared/job-detail.tsx) line 187 builds `timesheetHref` as `/lead/timekeeping` (crew leader) or `/timekeeping`, and line 781 does `window.location.href = timesheetHref` while `editingId` (the job id) sits right there unused. Timekeeping has no deep-link input at all: [components/shared/timekeeping.tsx](../components/shared/timekeeping.tsx) reads no search params, and its `initialPicker` (~line 228) falls back to `getActiveJob()` — the sticky `aes_active_*` localStorage pointer — then the first job that happens to have a timesheet. So the destination is last-visited state, and it only *looks* right when you happen to have been on the same job before. **Fix:** pass the job explicitly (e.g. `/timekeeping?job=<id>`) and have Timekeeping seed `initialPicker` from that param, falling back to the sticky pointer when absent; it should still call `setActiveJob(jobId)` so the pointer stays in sync. ⚠ Both routes render the same component ([app/timekeeping/page.tsx](../app/timekeeping/page.tsx) and [app/lead/timekeeping/page.tsx](../app/lead/timekeeping/page.tsx) with `hideBillAlways`) — one component fix covers both, but **test the crew-leader path separately** since `/lead` uses its own layout, not AppShell. Guard the param: if the id isn't in `jobRequests` (or the role can't see it), fall back rather than rendering an empty picker. This is a concrete instance of the **"Active-pointer-in-localStorage pollution"** entry below and the same explicit-deep-link pattern #18 calls for — worth fixing in that style so it's reusable. Small, self-contained, no migration. **✅ Button FIXED in v2.6.0 (10/12, `7b5d2be`). Left-menu path FIXED 2026-12-03 on `fix/timekeeping-follows-job` (not on prod yet):** opening a job now makes it the active job, so Timekeeping opens to it from the menu too, and the Add Crew from Job "no crew" message names the job. Trigger: Sean imported King and Country's roster (52 rows), opened Timekeeping from the menu, and clicked Add Crew three times on Wisconsin Valley Fair, the last job opened there. It still uses the localStorage pointer; a `?job=` deep link was not added.
 
 - **#34 — VERIFY: the 5-hour-minimum exemption arithmetic has never actually run** (added 2026-08-05). Shipped to prod 2026-08-04 in v2.3.0 and still **unexercised** — verified against prod 2026-08-05: `job_requests.payroll_daily_rules_exempt` is true on exactly **1** row (the AES REMOTE / COORDINATION internal job), but `timesheet_entries.payroll_daily_rules_exempt` is true on **0** rows and `payroll_run_entries.payroll_daily_rules_exempt` on **0** rows. Five payroll runs exist (four created in August, all `draft`), so payroll IS being used — just never yet with an exempt row. The calculation path in `applyDailyRulesToCandidates` has therefore never executed against real data in any environment, and the repo has no test framework to have caught it earlier. **Checks, in priority order:** (1) *regression* — a short day on a NORMAL job still pays 5 hours (this is the risk that matters; the exempt branch sits directly in front of the floor/round-up logic every run goes through); (2) an exempt job's short day pays exact hours with `5hr min + round-up waived (exempt)` in the adjustment column; (3) the per-entry "No 5hr min" checkbox persists across a reload — **test it on a staff-submitted row specifically** (`user_id` non-null), because `syncTimesheet` skips those rows and the flag deliberately uses its own targeted write to work around that; (4) the checkbox disables once the entry is in a run. **Also open — question for Connor:** the weekly 40-hour OT spill (rule 4, applied at finalize) is currently assumed to be UNAFFECTED by an exemption — exempt hours still count toward the 40 and still spill into OT past it. That was my assumption, never confirmed; it's the FLSA-driven rule rather than a company courtesy, so waiving it would be a different kind of decision. Confirm before the first exempt run is finalized.
 
@@ -863,6 +863,12 @@ the job (#98); explanations move to hover + a help guide, not on-screen text (#9
   Rate / Hourly per day on Daily Requirements (hours box pre-filled from Expected Hours, then
   independent), carried by add/copy day, default Hourly, Health Check for day-rate-no-hours and
   quote-day-vs-record-hourly, backfill the NULL rows; open question — editable on Booked jobs.
+  **BUILT on dev 2026-10-06** (branch `fix/day-rate-mode`, John: build on dev and ship with the dev→prod
+  promotion; separate `main` branch only if the promotion keeps slipping). Prod check that day: 78 NULL days,
+  and all 12 upcoming issued quotes are hourly (0 day-rate lines, every line = hours × hourly, terms hourly
+  only). Rate + Day Rate Hrs per day on Daily Requirements (Booked jobs editable per #68); + Add Day and
+  Dup ↑ carry it; migration `20261006a` backfills NULLs, DEFAULT 'hourly', NOT NULL; Health Check warns on
+  a quoted day-rate date whose day is Hourly or missing; Help updated. **Prod: apply 20261006a on promotion.**
 
 - **Adoption note (prod, 2026-09-13):** Assigned Crew is mostly skipped since late August — of 14 jobs
   with timesheets since 8/24 only 2 used it properly; 9 had zero assignments. FARMTOUR has 196 crew-day
@@ -2909,3 +2915,271 @@ update timesheet_entries
 1. **Surface the threshold on the row** — at minimum a read-only display ("OT after 10") so a wrong split is *visible* instead of being discovered on an invoice. Per John's standing preference this should be a value the operator can see, not an explanatory banner.
 2. **Allow a re-snapshot on an unlocked row** — an explicit "re-pull rates from the rate card" action on non-approved, non-invoice-bound rows, rather than the accidental specialty-change trigger. This is the same mechanism the propagation prompt in the std/ot/dt entry above describes; build once, use for both.
 3. **Consider a manual OT-hours override** with an audit note, for the cases where neither the card nor the clock is right. Overlaps the existing "Payroll run: no way to override pay HOURS on an entry" entry — same shape of gap on the billing side.
+
+---
+
+## #114 — Timesheet bill rate ignores the quoted day rate (added 2026-10-04)
+
+**Severity: medium.** Invoices aren't affected. Anything that reads `timesheet_entries.bill_std_rate` / `bill_total` misstates day-rate jobs: margin checks, job costing, the Timekeeping grid's displayed rate, and any future reports.
+
+**What happens:** the timesheet snapshots its bill rates from the **rate card row's `hourly`** for the row's specialty (`components/shared/timekeeping.tsx:479` and `:785`, loaded at `:670`). It never looks at the quote. When a job is quoted in `rate_mode = 'day'` with a negotiated day rate that differs from the card, the timesheet keeps the card's hourly rate. The invoice is still correct, because it bills from the quote lines' `base_day`.
+
+**Confirmed incident — `AES_26091720_LFT_FARMTOUR` (`jobreq-1783960852358`), found 2026-10-04 while checking the 10/9 payroll:** Connor quoted a flat **$650/day for every position** but didn't update the rate card first.
+
+| Specialty | Quote `base_day` | Card hourly → timesheet `bill_std_rate` | Correct (650 ÷ 10) |
+|---|---|---|---|
+| Labor | $650 | $65 | $65 ✓ |
+| Telendler (forklift) | $650 | **$38** | $65 |
+| Steward | $650 | **$34** | $65 |
+
+The 8 forklift rows show $3,040 billed against $3,400 paid, which looks like a $360 loss. The issued invoice (`AES_26091720_LFT_FARMTOUR_INV`) actually bills forklift at $650/day, so there's no real loss. The false alarm went to Connor before this was understood.
+
+**⚠ OPEN — the right model isn't decided yet (John, 2026-10-04). Don't build the fix below until this is settled.**
+
+John's question: shouldn't the **rate card** carry a **daily rate for both bill and pay**, and let it flow down to the quote and the timesheet, instead of deriving rates from the quote? Points to work through:
+
+- Today `rate_card_profile_rows` has a `day` column (a **bill** day price) but no **pay** day rate. Pay is only `pay_hourly` / `pay_ot_rate` / `pay_dt_rate`.
+- A card day rate fixes the "card wasn't updated before quoting" case only if the operator updates the card. Negotiated per-job prices like FARMTOUR's flat $650 still live on the quote.
+- **Short days break any fixed divisor.** A 5-hour day on a $650 day rate isn't $65 an hour. Is a short day still a full day rate, a half day, or hourly? FARMTOUR 9/20 was billed as a half day ($325) but paid a full 10 hours.
+- `docs/day-rate-source-of-truth-design.md` (2026-08-30) already proposes moving day-rate mode and hours to the job day record (`job_request_days`) with the quote as an override. Whatever is decided here has to fit with it, or replace it.
+- Bill side and pay side should resolve through the same path (see #112 and the `rate-card-resolution-divergence` note).
+
+**Candidate fix (pending the decision above):** when the job has a quote line in day mode for the row's date and specialty, snapshot `bill_std_rate = base_day ÷ hours-per-person` (`hours ÷ qty` on the quote line, or `job_request_days.expected_hours`), with OT/DT rates derived from that. Fall back to the rate card only when there's no matching quote line. This is the same quote-vs-card divergence as #112 and the `rate-card-resolution-divergence` note. Ideally the timesheet, invoicing and payroll all resolve rates through one function.
+
+**Backfill:** after the fix, re-snapshot bill rates on existing day-rate jobs. Only rows not yet bound to an invoice are safe; for invoiced rows, update the display fields only and never touch the invoice. Farm Tour's rows have `invoice_line_id = NULL` even though the invoice is issued, so check how they were billed before touching them.
+
+**Related:** the 2026-08-30 "FARMTOUR quote will overpay" entry. That's the same stale `base_hourly` on this job's quote, on the payroll side.
+
+---
+
+## #115 — Paychex payroll export + payroll mapping table (added 2026-10-10)
+
+**Status: waiting on Connor/Paychex. Don't build until the open questions below are answered.** Amplified moved payroll from Rippling to Paychex in Oct 2026. Paychex's import format came from Connor on 10/8 (`~/Downloads/NEW Payroll CSV Format .csv`). John's reply with questions went out 10/10, in the "Re: New CSV Template" thread.
+
+### The format
+Paychex Standard Payroll Import (SPI), a 46-column template. Only six columns are filled in. The layout can't be changed, so column order stays in code; copy the header exactly, including the **trailing space in `Job Name `**.
+
+| Column | Source in AOS |
+|---|---|
+| Company ID | settings: `70400794` |
+| Worker ID | `employees.rippling_employee_id` (Paychex reused the Rippling numbers). Relabel it "Payroll ID". |
+| Job Name | the job's **Event Name**, so it's readable if it prints on the paystub. Event Abbr is capped at 8 chars (`WAREHOUSE` → `WAREHOUS`). Pending Paychex's answer on length and paystub printing. |
+| Job Number | blank, like Paychex's sample. Put the AOS `job_no` here only if Paychex confirms Job Costing is off. Paychex Job Costing needs jobs created in advance, and one bad line fails the whole check. |
+| Pay Component | from the mapping table below, keyed on worker type and pay type |
+| Rate | the rate the payroll run already computed (`payroll_run_entries.std_rate`, or the OT/DT equivalents) |
+| Hours | summed per worker × job × component × rate across the pay period. No Line Date; weeks are combined. |
+
+**OT must be worked out by week before the weeks are combined.** AOS owns OT, and Paychex must not recalculate it.
+
+### Payroll mapping table (provider-agnostic)
+Replace the Rippling-only setup (hardcoded `RIPPLING_EARNING_TYPES` plus `positions/specialties.rippling_earning_type`) with one maintenance table:
+
+`payroll_component_map(provider, worker_type, pay_type [REG/OT/DT], position_id NULL, specialty_id NULL, component_name, active)`
+
+Known Paychex rows: Employee/REG → `Day Rate 1`; Contractor/REG → `1099 - Day Rate 1`. Employee OT/DT names are **pending Connor**. The optional position/specialty columns leave room to send positions separately later without a schema change. Editable on a "Payroll Mapping" screen, so Connor can maintain components himself and a future payroll switch is a data change, not a rebuild.
+
+Plus a few **payroll settings** (one row, not a table): active provider, company ID, and which job field goes in Job Name (event name vs abbr).
+
+**Deliberately not in the table:**
+- **Rates.** The payroll run's computed rate (rate card `pay_hourly` or the person's pay override) is the only source. A separate "export rate" would create a second place pay rates live; see `rate-card-resolution-divergence` and #112/#114.
+- **A configurable file layout.** The SPI layout is fixed by Paychex.
+- **A job code table.** Only needed if Paychex Job Costing turns out to be on.
+
+### Export safeguards
+Refuse to export, listing who or what needs fixing, if any line on the run has:
+- no Payroll ID
+- an employment type that isn't Employee or Contractor
+- no component mapping for its worker type and pay type
+- (if Job Number is used) a job with no `job_no`
+
+### Employment type cleanup (prerequisite)
+The component comes from `employees.employment_type`, which is free text in prod. On 2026-10-10 it was 363 "Employee", 716 "Independent Contractor", 2 "Contractor", and about 1,900 blank or empty. Blank counts as a contractor, so a W-2 with a blank type would be paid as a 1099. Connor says only about 6 people are real employees, so the 363 "Employee" rows need checking against a Paychex roster too. The profile dropdown also offers "W2" and "1099", which the OT engine treats as contractor. Lock the field to Employee and Contractor, and fold in the "New employee records must default to Contractor, not blank" entry (2026-08-30).
+
+### Worker ID backfill
+16 people on the 10/9 run have no ID in AOS. Paychex's sample filled in 15 of them, but there are no names in the file, so they can't be matched safely. Backfill from a Paychex worker export (ID, name, W-2/1099). John asked for his own Paychex Flex login for this. Paychex put Cameron Pasley under #12 (Camran Paisley), which confirms they're the same person; merge them (see `duplicate-employee-records`).
+
+### What Paychex's onboarding thread showed (forwarded by Connor 2026-10-10)
+The thread is between Connor and **Danielle King** (Paychex Client Experience Onboarding, dlking@paychex.com, 800-865-8959). John is asking Connor whether he can email her directly with Connor cc'd.
+- **Danielle hand-built the sample file on 10/6** for the second Paychex payroll. That explains the swapped rows below.
+- **The import failed on one missing space.** She typed `1099- Day Rate 1` instead of `1099 - Day Rate 1`. Her rule: the pay component "must match exactly what is in Flex." Copy component names from Flex into the mapping table once; never retype them. Worth a test that the export's component strings match the table byte for byte, including spaces. After the failure, Connor entered every worker by hand.
+- **Error vs warning:** an import *error* stops that one employee, so that person isn't paid until it's fixed. A *warning* doesn't stop the import. This is why the export safeguards above refuse bad lines before the file ever reaches Paychex.
+- **AOS names ≠ Paychex legal names, and Paychex has duplicate worker records too.** She couldn't place 6 people. Connor's answers: Fox Vaughn = **Peter** Vaughn; Hank Hawkins = **Henry** Hawkins; Maxwell Sebastian = **Maxwell S Kilcup**; Paul B Dunbar is **W-2** (probably the sample's #21); Shelby Bowman is 1099; Evelyn Royce was still being set up. **Match on Payroll ID only, never name.** The backfill needs a Paychex roster plus a human check of these aliases.
+- **OT:** on 10/10 Connor asked Danielle whether OT rate/hours *columns* can be added. No answer yet. The SPI layout is fixed, so expect OT to be a separate row with its own OT component (question 1 below).
+- **Paychex offered an Excel converter** that reshapes a timekeeping export into their template. It's not the long-term answer, because name→ID matching and component choice would live outside AOS and it breaks whenever the AOS export changes. It's acceptable as a **stopgap** for a payroll or two if this export isn't ready, so nobody re-keys payroll by hand.
+- Connor's original CSV and Paychex's error report were mentioned but weren't in the forward. Ask for them if the exact failure lines matter.
+
+### Sample data errors (reported to Connor 10/10)
+Paychex's sample (hand-built by Danielle) swapped Rate and Hours on two rows: #15 Devan Keska (8 hrs @ $30) and #79, probably Sean Brown (40 hrs @ $45). The total stays $55,765, but hours read 1,456 instead of 1,429. Use the corrected file as the test baseline.
+
+### Open questions (sent 10/10)
+1. Pay component names for Employee OT and DT. (Connor also asked Danielle on 10/10, still unanswered.)
+2. Is it OK to send no dates (hours totaled for the period)?
+3. Is the Payroll API available on our plan, at what cost, and how long does approval take? Later goal: AOS pulls the worker roster automatically.
+4. Does Job Name print on the paystub, and what's the length limit? Is Job Costing on, and can the AOS job number go in Job Number for reference?
+
+### Done when
+- A "Paychex CSV" button sits next to the Rippling one.
+- The export matches a corrected 10/9 run line for line (1,429 hrs / $55,765).
+- The mapping screen is in place, with Help updated.
+- The Rippling export is retired or hidden once Paychex is live.
+
+---
+
+## #116 — One record per person: merge duplicates, prevent new ones, Pay & Hours summary (added 2026-10-12)
+
+**Why (John, 2026-10-12):** we need to see one person's total hours, pay and overtime in one place. Eventually **crew will see their own hours and pay**, and that can't be pieced together from several employee records. One person = one `employees` row that everything points to: timesheets, crew assignments, payroll entries, Payroll ID, and later the crew app login.
+
+**Size of the problem (prod, 2026-10-12):** 223 duplicate groups, 474 of 3,041 active records. In 46 groups, 2+ records have hours; in 34, 2+ have been paid. 89 pairs have back-to-back AES keys, meaning the original roster import created people twice. Weekly OT is counted per record, so split hours can hide overtime. `employees.rippling_employee_id` is UNIQUE, so only one record per person can carry the Payroll ID, and hours on the other records get left out of the Paychex export. The list is with Connor: `~/amplified/paychex/employee-duplicates-2026-10-12.csv`. X = keep, NO = not the same person, and the contact info on the X row wins. Built by a script that matches on phone with a compatible first name, the add-screen name rule (`crew-roster-import.ts` scoreName), nicknames and near spellings. Jr/Sr/II differences are marked Possible (could be father and son).
+
+**Known people:** Connor = David Connor Strang (AES-27858, emp-1780196912009, AES-01816 dcstrange66), group 67. His father is also David Strang ("David M", AES-02326; strang@ohio.edu AES-01815), group 74.
+
+### Lessons from earlier attempts (read before building)
+- **8/30 "retirement" didn't hold.** 44 duplicate records were set to `status = Inactive` (plan and rollback in `~/amplified/rippling-reconcile-2026-08-29/10-retire-plan.csv`, `A2-rollback-retire.sql`). No history was moved, and the **employee picker filters `is_deleted` but not status** (`components/shared/employee-picker.tsx:65`), so the retired copies kept getting picked. As of 10/12, **10 of the 44 had new timesheet rows or crew assignments after 8/30** (e.g. Chris Travis emp-1784912488771: 36 rows through 10/9; Cameron Pasley, Shelby Bowman, Paul Dunbar). A merge must move the history AND hide the duplicate (`is_deleted`), not just change its status.
+- **A Merge button existed for clients**, not employees. `mergeClients` in `lib/store/db.ts` (~line 1980) is still there; the UI was hidden on 4/29 (commit c19f949). Its pattern (re-point every referencing table, then soft-delete the source) is the model, but it runs as separate client-side updates with no transaction. The employee version should be a single DB function so a half-finished merge can't happen.
+
+### 1. Merge tool (build first; test on dev; run on prod only after Connor's file is back)
+
+**Approach agreed with John 2026-10-12: move everything, then HARD-delete the duplicate (with a backup copy).** Soft-delete/Inactive is what failed on 8/30. Once the history has moved there's no reason to keep the duplicate around cluttering the list.
+
+One DB function (`merge_employee(dup_key, keep_key)`), **all-or-nothing in a single transaction**:
+1. **Move** every reference to the duplicate onto the kept record: `timesheet_entries`, `job_request_assignments`, `payroll_run_entries`, `employee_documents`, plus any other `employee_key` column (check the full list when building, including text columns with no FK).
+2. **Fill blanks** on the kept record from the duplicate (phone, email, address, city/state/zip, Payroll ID). Never overwrite a value the kept record already has. That matches the rule Connor was given: the X row wins. If the Payroll ID moves, clear it on the duplicate first (unique constraint).
+3. **Back up** the duplicate's full row into a backup table (e.g. `employees_merged_backup`, with `merged_into` and `merged_at`) so a wrong merge can be undone.
+4. **Hard-delete** the duplicate. **The delete is the safety check:** `timesheet_entries` and `job_request_assignments` have NO ACTION foreign keys, so if step 1 missed anything the delete fails and the whole merge rolls back.
+
+**Locks found on prod (2026-10-12), and what to do about them:**
+| Lock | Effect on merge | Handling |
+|---|---|---|
+| `timesheet_entries_freeze_check`: invoice-bound entries can't change `employee_key` | **Blocks step 1** for invoiced rows | Add ONE narrow exception: allow `employee_key` (and only that) to change when the merge function sets a transaction-local flag (e.g. `set_config('app.employee_merge','on', true)`). Hours, rates, dates, status and names stay locked. Normal editing is unchanged. |
+| `payroll_run_entries_freeze_check`: finalized/exported runs | Doesn't block. The lock covers hours/rates/pay, not `employee_key` | None |
+| `employee_documents` FK is **ON DELETE CASCADE** | A hard delete would **delete the duplicate's documents** | Step 1 must move documents BEFORE step 4 |
+| `payroll_run_entries.employee_key` has **no FK** | The delete won't catch leftovers there | Step 1 checks/moves it explicitly, and the function asserts none remain before deleting |
+
+Two ways in: a **batch run** from Connor's marked-up CSV (X = keep, NO = skip the group), and an admin **"Merge into…"** action on the employee profile for one-offs. Afterwards, give the W-2 people's kept records their Payroll IDs where they're still missing, and recheck the export's left-out list.
+
+### 2. Prevent new duplicates
+- Every "add a person" path checks for a match first (name rule plus phone) and makes you pick the existing person. Creating a second record takes a deliberate override. Paths: Timekeeping inline create (today it creates without checking), the crew assignment picker, crew roster import (already asks), Employee Directory add/CSV import, the Rippling/coordinator backfills.
+
+### 3. Pay & Hours summary (built once, used by both screens)
+- One DB view/function per employee: **MTD / YTD / Lifetime** hours (reg/OT/DT), **pay from payroll runs** (actual paid), jobs worked, positions/specialties with hours, last worked.
+- Show it on the employee profile. It **replaces the "Total Pay" metric, which today sums `billTotal`** (what the client was billed, not pay) at `components/shared/employee-profile.tsx:363`.
+- Later: a crew self-view in the staff app that reads the same view. That needs the crew login linked to the employee record (today the staff app logs time by `user_id`; see the coordinator→crew-leader link note).
+
+**Order:** merge tool → run Connor's file → prevention → summary → crew view.
+
+---
+
+## #117 — Paychex worker sync (nightly check of IDs, W-2/1099, status) (added 2026-10-12)
+
+**BUILT 2026-10-14 (branch `feature/paychex-sync`), on-demand only, no nightly job.** John's calls: preview then Apply; active Paychex workers only; names are report only. Paychex wins on phone/email/address (blanks never overwrite). New Paychex ID → linked to the single AOS person with that name/email/phone and no ID; otherwise created as a new employee; near-typo names and "same name already has another ID" are reported, not acted on. Code: `lib/paychex/sync-plan.ts` (pure, tested), `lib/paychex/api.ts` (server, drops SSN/DOB/sex), `app/api/paychex/sync/route.ts`, `components/shared/paychex-sync.tsx`; log table `paychex_sync_log` (migration 20261014a). Needs `PAYCHEX_API_KEY` / `PAYCHEX_API_SECRET` in Vercel (production + preview). Dry run on real data 10/14: 26 contact updates, 9 new IDs, 3 new people, 25 to check by hand.
+
+**Why:** AOS's Payroll IDs drifted badly from Paychex. "Paychex kept the Rippling numbers" was only partly true. On 10/12 a manual export-and-compare found 55 old Rippling numbers, 84 missing IDs, 8 IDs that belonged to a **different person** in Paychex (wrong-pay risk), and Paychex-side duplicates. Paychex became the source of truth for Payroll ID, address, phone and email (John, 10/12), and a one-off correction was applied to prod (backup table `employees_backup_20261012_paychex`; files in `~/amplified/paychex/`). This item replaces that manual export with an automatic check.
+
+**API access exists (created by John 10/12):** Paychex Flex → Company Settings → Integrated apps → "Amplified AOS". **Company and worker APIs = Read only (GET); Payroll and check APIs = OFF.** Creds are on John's Mac in `~/amplified/.paychex-api.env` (and his password manager); they still need to go into Vercel server env for this. Tested: token via `POST https://api.paychex.com/auth/oauth/v2/token` (client_credentials) → `GET /companies` (1 company, displayId 70400794; use its opaque `companyId`) → `GET /companies/{companyId}/workers?offset=&limit=50` (**max page 50**). 469 workers (458 IC / 11 EMPLOYEE; 134 ACTIVE / 325 INACTIVE / 10 TERMINATED). The calls run as the app, not as John's login (a retest didn't log him out of Flex).
+
+**⚠ The worker records include `legalId` (SSN), `birthDate` and `sex`, even with read-only access.** The sync must drop them at the moment of parsing: never log, store or display them. Keep only `employeeId`, `workerId`, `workerType`, `name`, `currentStatus`, `hireDate`. Contact info (email/phone/address) isn't in the list; it's a per-worker sub-resource, fetched only if needed.
+
+**Shape:**
+- A server-side job (Vercel cron / API route, secret in env), nightly plus an on-demand "check now".
+- Match Paychex workers to AOS records by Payroll ID first, then email/phone/address, then name (same rules as `~/amplified/paychex` scripts / scratchpad pxmatch2.py).
+- **Report, don't auto-change payroll data.** Show new Paychex IDs AOS doesn't have, ID/name mismatches, W-2/1099 differences, status changes (Inactive/Terminated), and AOS IDs that don't exist in Paychex. Surface them in the Health Check / a short admin list. Possibly auto-fill only blank fields on certain matches; decide when building.
+- Known oddities: people paid both ways have two Paychex IDs (Chris Travis 13 W-2 / 526 1099; Ryan Andrews 129 / 525; Lauren Honore 532 W-2 / 533 + 247 1099). John *guesses* they're 1099s converted to W-2, unconfirmed and pending Connor. Paychex also has its own duplicates (Paul Brennan 510/535, Jalaya Frisella Kunst 440/553, Precious Jewett 511/549…).
+
+**Depends on:** #116 (one AOS record per person) to be fully useful, since otherwise one Paychex worker maps to several AOS records.
+
+---
+
+## #118 — Send payroll to Paychex through the API instead of the CSV (added 2026-10-12)
+
+**Idea (John, 10/12):** instead of downloading the Paychex CSV and importing it in the Payroll Center, AOS sends the run's lines straight into Paychex. Paychex's Payroll API can add hours/earnings to **unprocessed checks** for a pay period. Someone still reviews and submits the payroll in Flex.
+
+**Not yet:** the CSV export (v2.6.0, shipped 10/12) needs to run cleanly for a few payrolls first. Today the API app has **Payroll and check APIs OFF**; turning it on is a deliberate step when this is built.
+
+**Notes for when it's picked up:**
+- Same line rules as the CSV (`lib/store/paychex-export.ts`): worker × job × component × rate, OT/DT on their own lines with " OT"/" DT" on the job name, components from `payroll_component_map`, rates from the run, left-out list + blockers.
+- Needs the right pay period from `GET /companies/{companyId}/payperiods` and the pay component IDs from the API rather than names.
+- Must be safe to re-run: never double-add a run. Track what was sent per payroll run, and check before sending.
+- Read the official Paychex developer docs at build time. The paths above are from the 10/12 test and third-party summaries.
+
+---
+
+## #119 — System-wide Health page: current problems only (added 2026-10-14)
+
+**Why:** Health checks only run per job (job Health tab, timekeeping banner). Problems that span jobs or aren't tied to one, like crew working with no Payroll ID or approved time never put in a payroll run, have no home. They only surface when Connor exports payroll (e.g. the 9/21 run's left-out list) or when someone digs. John wants one place that shows what's wrong right now and drops items once they're fixed. No history of old, already-fixed problems.
+
+**To do:**
+- [ ] **Health** page in the main menu (admins and payroll).
+- [ ] Run the existing job checks across current work only: jobs with days in roughly the last 2 weeks and the next 2 weeks. Group the findings by job, each linking to the job.
+- [ ] Company-wide checks:
+  - [ ] Crew with no Payroll ID who have recent unpaid hours or are booked on an upcoming job (the 10/14 cleanup found 15 people / 175 hrs).
+  - [ ] Approved time not in any payroll run (Mike Lawler: 93 hrs, 9/9–10/7).
+  - [ ] Open draft payroll runs with people who'd be left out of the Paychex file.
+  - [ ] Possibly: Paychex sync has pending changes (a count, and when it was last run).
+- [ ] Computed live, not stored, so fixed items disappear with no clean-up step.
+- [ ] Each line says what's wrong and links to where to fix it. Keep on-screen text minimal (see the "minimal on-screen text" rule).
+- [ ] Update Help (`HELP.md`) with the new page.
+
+**Notes:** reuse `lib/job-health/runner.ts` (`runHealthChecks`) and the registry; the payroll-readiness check already has the Payroll ID / Employee-vs-Contractor rules. Watch performance: running every check for ~4 weeks of jobs may need batching or a server route.
+
+---
+
+## #120 — Onboarding screen: crew on jobs with no Payroll ID → fix, merge, onboard to Paychex (added 2026-10-20)
+
+**Plan:** `docs/onboarding-screen-plan.md`. Plan only, not built. John is reviewing it with Connor.
+
+**What:** one page (under Payroll) listing everyone on a confirmed crew assignment or timesheet in a **rolling 30-days-back / 30-days-ahead window** who has no Payroll ID. Each row shows inline email/phone (blanks highlighted) and an Employee/Contractor toggle, flags possible duplicates with a **Merge** button (calls the existing `merge_employee`; reverses the 10/13 "no merge button" decision), offers **Use this ID** when a matching Paychex worker is found, and has **Send to Paychex**, which creates an in-progress worker so Paychex emails the self-onboarding invite. **Send requires an email** (John, 10/20).
+
+**Prod 2026-10-20:** 99 people in the window, 89 with no email or phone, 0 from upcoming crew.
+
+**Prereqs:** merge `feature/employee-merge` into dev (the `20261013a` migration is live in both DBs but not in the repo); Paychex worker write access (Send only).
+
+---
+
+## #121 — Website applicants into the Employee list (JotForm webhook + one-time load) (added 2026-10-20) — ✅ DONE 2026-10-20
+
+**Shipped:** v2.10.0 (webhook, Onboarding/profile "Applied with", Applied Online filter, column sort) and v2.10.1 (load page removed). Prod load: 85 new, 262 already there, 158 filled blanks, 101 older, 5 several. Webhook live in JotForm and tested. Follow-on v2.11.0/v2.11.1: sound-alike "Did you mean" and Payroll ✓ in the employee search. Build notes: `docs/jotform-applicants-review.md`.
+
+**Plan:** `docs/jotform-applicants-plan.md`.
+
+**What:** each Employee Application submitted on amplifiedesl.com (a JotForm form) comes into AOS through a **webhook** (no API key, because the JotForm account also holds bank and SSN forms). It's matched to an existing Employee first (email → phone → exact name), so people a crew lead already added get their blanks filled, not a duplicate. Otherwise a new Contractor record is created, with source "Website application". Junk is skipped, nothing AOS already has is overwritten, and everything is logged. Plus a one-time load of the 611 past submissions from John's CSV export (514 people, 72 new, 44 of the 99 on the Onboarding list get an email).
+
+**SMS-consent answer:** stored (John, 10/20).
+
+---
+
+## #122 — Onboarding: new applicants section (added 2026-10-23)
+
+Connor expected website applicants on Onboarding; it only lists people on a job (#120). Add an "Applicants" section: applied in the last 30 days, no Payroll ID, not already in the top list. Plan: `docs/onboarding-applicants-plan.md`.
+
+---
+
+## #123 — Database security review: who can read and change what (added 2026-10-28)
+
+**Why:** the AOS screens talk to the database directly with the signed-in user's own login, so the screens' admin checks aren't the real lock — the database rules (RLS) are. Found 10/27 while building Onboarding access: `profiles_full_access` grants `ALL` to `anon` + `authenticated` with `true` (verified on dev). Any signed-in user can set their own `role` to admin (or tick their own `can_onboard`) from the browser, bypassing Maintenance → Users. `employees_full_access` is the same. Predates v2.15.0; nobody is known to have used it.
+
+**Scope:** every table, view, function and storage bucket, on dev and prod.
+- List each table's RLS state and policies. Flag `true` policies, anything open to `anon`, and tables with RLS off.
+- Decide per table who may read and who may write (admin / payroll / coordinator / crew leader / server only). Role changes, `can_onboard`, pay rates, Payroll IDs and contact info should be server-only or admin-only.
+- `SECURITY DEFINER` functions: check each one checks the caller (as `merge_employee` does).
+- Storage buckets and any public URLs.
+- Service-role key: only in server routes, never in the browser bundle.
+- Check the kiosk, /lead and amplified-staff still work under the tightened rules.
+
+**Fix first:** `profiles` — no client writes to `role` / `can_onboard` (move to `/api/users`, already admin-checked).
+
+**Done when:** a written table-by-table access list, migrations applied on dev then prod, and a click-through of each role on dev.
+
+---
+
+# Connor's requests — 2026-12-01 (#124–#131)
+
+Taken down by John after a talk with Connor. **Design only, nothing built.** Full notes and design questions: [`docs/connor-requests-2026-12-01.md`](connor-requests-2026-12-01.md).
+
+- **#124** — Timekeeping: filter / sort a day's crew by name or position (big days are hard for crew leads to scan).
+- **#125** — Timekeeping: one entry per person per day, with two lines for everyone. A second position, specialty or shift is a linked second row behind the scenes. **Designed 2026-12-04, not built.** Required before dev is promoted. Pay rules (5-hour minimum, daily overtime) are with Connor. Design: `docs/connor-requests-2026-12-01.md`.
+- **#126** — Replace the coordinator spreadsheet import/export with the sheet coordinators actually use (one tab per day: venue/date/request/call-time block plus a Count/Role/First/Last/Phone/Confirmed… table). The sample is in John's Downloads (`AES_HOU_26112329.xlsx`, not in the repo because it has phone numbers).
+- **#127** — Crew rating (preferred checkbox or 1–5 stars) that crew leads enter and see, used to decide who to cut early. The main problem is getting the ratings entered: ask at end of shift.
+- **#128** — Timekeeping: drag a person to the top. Needs a stored sort order per day per job.
+- **#129** — JotForm webhook "missing address": **researched 2026-12-01.** The webhook drops full state names ("Texas") and ZIP+4, so the address is incomplete and doesn't go to Paychex. **Shipped v2.18.3 (12/02):** full state names and ZIP+4 accepted, incomplete addresses flagged on Onboarding. Still open: 139 older applicants have no street even though their application has one, and applications that match several records write nothing.
+- **#130** — Add Jr/Sr suffix and Date of Birth to the JotForm application, AOS and the Paychex mapping (helps with duplicates; Paychex needs them). DOB is PII, so decide who can see it.
+- **#131** — Master Calendar: fix "Add to Google", and add non-job events (meetings, payroll dates) that can also go to Google.

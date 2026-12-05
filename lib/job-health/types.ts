@@ -14,15 +14,35 @@ import type {
   Specialty,
 } from "@/lib/store/types";
 import type { RateCardProfile } from "@/lib/rates/defaults";
+import type { ComponentMapRow } from "@/lib/store/paychex-export";
+
+/** What the payroll checks need about each person on the job. */
+export type HealthEmployee = {
+  name: string;
+  payrollId: number | null;
+  employmentType: string | null;
+};
 
 export type Severity = "blocker" | "warning" | "info";
 
 export type FindingCategory =
   | "rate_card"
   | "job"
+  | "crew"        // Assigned Crew (the plan) — never gates a quote/invoice issue
   | "consistency"
   | "timesheet"
-  | "invoice";
+  | "invoice"
+  | "payroll";
+
+/** Time Clock audit row for a timesheet entry (timesheet_captures). Only the
+ *  fields the checks need: did a punch get captured for each slot? */
+export type CaptureLite = {
+  timesheetEntryId: string;
+  in1: boolean;
+  out1: boolean;
+  in2: boolean;
+  out2: boolean;
+};
 
 export type Finding = {
   /** Stable id e.g. "rate_card.no_profile" or "timesheet.missing_specialty:<entryId>". */
@@ -57,6 +77,21 @@ export type HealthContext = {
   timesheetEntries: TimeEntry[];
   /** Specialty master — for name lookups in messages. */
   specialties: Specialty[];
+  /** Time Clock captures for this job's timesheet entries. */
+  captures: CaptureLite[];
+  /** Evaluation time. Checks never read the clock themselves. */
+  now: Date;
+  /** Employee records for everyone assigned to or timekept on this job,
+   *  keyed by employee_key. A key missing here = no employee record. */
+  employeesByKey: Map<string, HealthEmployee>;
+  /** false when the employee lookup failed — payroll checks then stay quiet
+   *  rather than report everyone as having no employee record. */
+  payrollDataLoaded: boolean;
+  /** Paychex pay components + company ID (Maintenance → Payroll Export).
+   *  null when they couldn't be loaded — payroll checks then skip the
+   *  setting-dependent findings rather than guess. */
+  payrollComponents: ComponentMapRow[] | null;
+  payrollCompanyId: string | null;
 };
 
 export type CheckFn = (ctx: HealthContext) => Finding[];

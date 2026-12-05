@@ -1,5 +1,6 @@
 "use client";
 
+import { sentWaiting } from "@/components/shared/payroll-readiness-flag";
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -24,8 +25,10 @@ import {
   type PayrollCandidateRow,
 } from "@/lib/store/payroll";
 import type { PayrollRun, PayrollRunEntry, PayrollRunStatus } from "@/lib/store/types";
-import { loadJobRequests, loadEmployees, loadPositions, loadSpecialties } from "@/lib/store/app-store";
-import { buildRipplingCsv, ripplingCsvFilename } from "@/lib/store/payroll-export";
+import { loadJobRequests, loadEmployees } from "@/lib/store/app-store";
+import { buildPaychexCsv, paychexCsvFilename } from "@/lib/store/paychex-export";
+import { loadComponentMap, loadEmployeesForExport, loadJobsForExport, loadPayrollExportSettings } from "@/lib/store/payroll-export-settings";
+import type { EmployeeRecord } from "@/lib/store/types";
 import { useUserEmail } from "@/lib/auth/use-user-email";
 
 // IT-only recovery actions (e.g. "Apply daily rules") are gated to this
@@ -324,6 +327,11 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
   const [periodEnd, setPeriodEnd] = useState("");
   const [notes, setNotes] = useState("");
 
+  // Employees on this run, read fresh from the DB (null until loaded / on error).
+  const [runEmployees, setRunEmployees] = useState<EmployeeRecord[] | null>(null);
+  // Show only people with no Payroll ID (they're left out of the Paychex file).
+  const [noIdOnly, setNoIdOnly] = useState(false);
+
   async function load() {
     setLoading(true);
     const [r, es] = await Promise.all([
@@ -332,6 +340,10 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
     ]);
     setRun(r);
     setEntries(es);
+    // Fresh Payroll IDs for the badges (the app cache can be stale).
+    loadEmployeesForExport(es.map((e) => e.employeeKey ?? ""))
+      .then(setRunEmployees)
+      .catch(() => setRunEmployees(null));
     if (r) {
       setPayDate(r.payDate);
       setPeriodStart(r.periodStart ?? "");
@@ -360,23 +372,34 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
   // it'll match cleanly in the Rippling CSV.
   const ripplingIdByEmpKey = useMemo(() => {
     const m = new Map<string, number | null>();
-    for (const emp of loadEmployees()) {
+    for (const emp of runEmployees ?? loadEmployees()) {
       m.set(emp.employeeKey, emp.ripplingEmployeeId ?? null);
     }
     return m;
-  }, [entries]);
+  }, [entries, runEmployees]);
 
   // Group entries by employee.
   const grouped = useMemo(() => {
-    const m = new Map<string, { label: string; rows: PayrollRunEntry[] }>();
+    const m = new Map<string, { key: string; label: string; rows: PayrollRunEntry[] }>();
     for (const e of entries) {
       const key = e.employeeKey ?? `__noemp__:${e.email ?? fullName(e)}`;
       let g = m.get(key);
-      if (!g) { g = { label: fullName(e), rows: [] }; m.set(key, g); }
+      if (!g) { g = { key, label: fullName(e), rows: [] }; m.set(key, g); }
       g.rows.push(e);
     }
     return Array.from(m.values()).sort((a, b) => a.label.localeCompare(b.label));
   }, [entries]);
+
+  // People on this run with no Payroll ID — they won't be in the Paychex file.
+  const missingIdGroups = useMemo(
+    () => grouped.filter((g) => {
+      const k = g.rows[0]?.employeeKey;
+      return !k || ripplingIdByEmpKey.get(k) == null;
+    }),
+    [grouped, ripplingIdByEmpKey],
+  );
+  const missingIdPay = missingIdGroups.reduce(
+    (s, g) => s + g.rows.reduce((t, r) => t + r.totalPay, 0), 0);
 
   if (loading) return <div className="card"><div className="muted">Loading…</div></div>;
   if (!run) return <div className="card"><div className="muted">Run not found.</div><Link href="/payroll">← Back to payroll runs</Link></div>;
@@ -384,6 +407,7 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
   const isDraft = run.status === "draft";
   const isFinalized = run.status === "finalized";
   const isVoided = run.status === "voided";
+  const canExportPaychex = run.status === "finalized" || run.status === "exported";
 
   // Count entries with no pay rate set — derived locally from the loaded
   // entries. Used to surface the "needs rates" banner and disable Finalize.
@@ -505,11 +529,11 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
   async function handleRecomputeDailyRules() {
     if (!isDraft) return;
     if (!confirm(
-      `Re-apply Connor's daily payroll rules to every entry?\n\n` +
-      `• ${PAYROLL_DAILY_MINIMUM_HOURS}-hour daily minimum per (employee, work date)\n` +
-      `• Round up to next whole hour\n` +
+      `Re-apply Connor's daily payroll rule to every entry?\n\n` +
+      `• ${PAYROLL_DAILY_MINIMUM_HOURS}-hour daily minimum per (employee, work date, shift)\n` +
+      `• Hours above the minimum pay exactly as worked (no rounding)\n` +
       `• Extras land in pay_std (OT/DT classifications preserved)\n` +
-      `• Entries flagged exempt skip BOTH rules and keep their exact hours\n\n` +
+      `• Entries flagged exempt skip the minimum and keep their exact hours\n\n` +
       `Use this when entries were added before the rules were live or via a data fix. ` +
       `Total pay recomputes from the existing rates. The weekly OT calc resets.`
     )) return;
@@ -586,10 +610,61 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
     finally { setBusy(null); }
   }
 
-  function handleExportRipplingCsv() {
+  // Paychex export (v2.6.0). The Rippling export (lib/store/payroll-export.ts)
+  // is kept in the codebase but no longer offered — Amplified moved to
+  // Paychex in Oct 2026.
+  async function handleExportPaychexCsv() {
     if (!run) return;
-    const csv = buildRipplingCsv(run, entries, loadEmployees(), loadPositions(), loadSpecialties());
-    const filename = ripplingCsvFilename(run);
+    // Weekly W-2 overtime is only worked out at Finalize, and Paychex pays
+    // the file as sent — so a draft export would pay overtime hours at
+    // straight time. The button is disabled on drafts; this is the backstop.
+    if (run.status !== "finalized" && run.status !== "exported") return;
+    setBusy("export");
+    let built: ReturnType<typeof buildPaychexCsv>;
+    try {
+      const [settings, componentMap, jobs, employees] = await Promise.all([
+        loadPayrollExportSettings(),
+        loadComponentMap(),
+        loadJobsForExport(entries.map((e) => e.jobId ?? "")),
+        loadEmployeesForExport(entries.map((e) => e.employeeKey ?? "")),
+      ]);
+      if (!settings || !componentMap) throw new Error("Couldn't load the Paychex settings (Maintenance → Payroll Export).");
+      setRunEmployees(employees);
+      built = buildPaychexCsv(run, entries, employees, jobs, settings, componentMap);
+    } catch (e: any) {
+      alert(`Export failed: ${e?.message ?? "unknown error"}`);
+      return;
+    } finally {
+      setBusy(null);
+    }
+
+    if (built.blockers.length > 0) {
+      alert(`The Paychex file can't be created yet:\n\n• ${built.blockers.join("\n• ")}`);
+      return;
+    }
+    if (Math.abs(built.totalPay - built.expectedPay) > 0.01) {
+      alert(
+        `The Paychex file doesn't add up: rate × hours comes to $${built.totalPay.toFixed(2)} but this run pays ` +
+        `$${built.expectedPay.toFixed(2)} for the same people. Nothing was downloaded — let John know.`,
+      );
+      return;
+    }
+    const money = (n: number) => `$${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const summary =
+      `${built.lines.length} line${built.lines.length === 1 ? "" : "s"} · ${built.totalHours} hrs · ${money(built.totalPay)}`;
+    if (built.excluded.length > 0) {
+      const list = built.excluded
+        .map((x) => `• ${x.name} — ${x.reason} (${x.hours} hrs, ${money(x.pay)})`)
+        .join("\n");
+      const ok = confirm(
+        `${built.excluded.length} ${built.excluded.length === 1 ? "person is" : "people are"} left out of the Paychex file. ` +
+        `Enter them in Paychex by hand, or fix them in AOS and export again:\n\n${list}\n\n` +
+        `File: ${summary}\n\nDownload the file without them?`,
+      );
+      if (!ok) return;
+    }
+    const csv = built.csv;
+    const filename = paychexCsvFilename(run);
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -652,13 +727,15 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
           </button>
           <button
             className="secondary"
-            onClick={handleExportRipplingCsv}
-            disabled={!!busy || entries.length === 0}
+            onClick={handleExportPaychexCsv}
+            disabled={!!busy || entries.length === 0 || !canExportPaychex}
             title={entries.length === 0
               ? "No entries to export"
-              : "Download a Rippling-format CSV of this run. Upload via Rippling → Payroll → Run Payroll → Earnings → Import CSV."}
+              : !canExportPaychex
+                ? "Finalize this run first. Finalize works out W-2 weekly overtime and locks the run."
+                : "Download this run as a Paychex import file. In Paychex Flex: Payroll Center → arrow next to Begin → Import."}
           >
-            📥 Rippling CSV
+            {busy === "export" ? "Building…" : "📥 Paychex CSV"}
           </button>
           {isDraft && (
             <>
@@ -667,7 +744,7 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
                   className="secondary"
                   onClick={handleRecomputeDailyRules}
                   disabled={!!busy || entries.length === 0}
-                  title={`IT-only recovery action. Re-apply the ${PAYROLL_DAILY_MINIMUM_HOURS}-hour daily minimum and whole-hour round-up to every entry. Normal flow already applies these at snapshot time — use only after a SQL data fix bypassed the snapshot path.`}
+                  title={`IT-only recovery action. Re-apply the ${PAYROLL_DAILY_MINIMUM_HOURS}-hour daily minimum to every entry (no rounding). Normal flow already applies it at snapshot time — use only after a SQL data fix bypassed the snapshot path.`}
                 >
                   {busy === "recompute-daily" ? "Applying…" : "📐 Apply daily rules"}
                 </button>
@@ -812,17 +889,33 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
 
       {/* Entries (on-screen view, hidden when printing) */}
       <div className="card hide-print">
-        <h3 style={{ marginTop: 0 }}>Included entries</h3>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+          <h3 style={{ marginTop: 0 }}>Included entries</h3>
+          {missingIdGroups.length > 0 && (
+            <label
+              style={{ fontSize: 13, color: "#c0392b", cursor: "pointer", marginBottom: 8 }}
+              title="People with no Payroll ID are left out of the Paychex file. Tick to show only them."
+            >
+              <input
+                type="checkbox"
+                checked={noIdOnly}
+                onChange={(e) => setNoIdOnly(e.target.checked)}
+                style={{ marginRight: 6 }}
+              />
+              No Payroll ID: {missingIdGroups.length} {missingIdGroups.length === 1 ? "person" : "people"} · ${missingIdPay.toFixed(2)}
+            </label>
+          )}
+        </div>
         {entries.length === 0 ? (
           <div className="muted" style={{ padding: "12px 0" }}>
             {isVoided ? "Run was voided — no entries remain." : "No entries on this run."}
           </div>
         ) : (
-          grouped.map((g) => {
+          (noIdOnly && missingIdGroups.length > 0 ? missingIdGroups : grouped).map((g) => {
             const hrs = g.rows.reduce((s, r) => s + r.payTotalHours, 0);
             const pay = g.rows.reduce((s, r) => s + r.totalPay, 0);
             return (
-              <div key={g.label} style={{ marginBottom: 14, border: "1px solid #eee", borderRadius: 6 }}>
+              <div key={g.key} style={{ marginBottom: 14, border: "1px solid #eee", borderRadius: 6 }}>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", background: "#f7f7f9", padding: "8px 12px" }}>
                   <strong>
                     {g.label}
@@ -830,12 +923,23 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
                       const empKey = g.rows[0]?.employeeKey;
                       const ripp = empKey ? ripplingIdByEmpKey.get(empKey) : null;
                       if (ripp == null) {
+                        const waiting = sentWaiting((runEmployees ?? loadEmployees()).find((e) => e.employeeKey === empKey));
+                        if (waiting) {
+                          return (
+                            <span
+                              style={{ marginLeft: 8, color: "#a0620a", fontWeight: "normal", fontSize: 12, fontStyle: "italic" }}
+                              title="Paychex emailed them an invite. Their Payroll ID comes once they finish setting up; until then they're left out of the Paychex file."
+                            >
+                              {waiting}
+                            </span>
+                          );
+                        }
                         return (
                           <span
                             style={{ marginLeft: 8, color: "#c0392b", fontWeight: "normal", fontSize: 12, fontStyle: "italic" }}
-                            title="No Rippling Emp No on this employee — set it on the Employee Directory page so the payroll CSV export can match this row to Rippling."
+                            title="No Payroll ID on this employee — set it on the Employee Directory page, or they'll be left out of the Paychex file."
                           >
-                            no Rippling #
+                            no Payroll ID
                           </span>
                         );
                       }
@@ -843,9 +947,9 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
                         <span
                           className="badge"
                           style={{ marginLeft: 8, background: "#eaf2fb", color: "#1a4a7a", fontWeight: "normal", fontSize: 11 }}
-                          title="Rippling Emp No — used by the payroll CSV export to match this employee."
+                          title="Payroll ID — the worker's Paychex number, used by the Paychex CSV export."
                         >
-                          Rippling #{ripp}
+                          Payroll ID {ripp}
                         </span>
                       );
                     })()}
@@ -864,7 +968,7 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
                         <th>Job</th>
                         <th>Position</th>
                         <th>Specialty</th>
-                        <th style={{ textAlign: "right" }} title={`Pay hours after Connor's rules: ${PAYROLL_DAILY_MINIMUM_HOURS}hr daily minimum, round up to next whole hour, weekly ${PAYROLL_WEEKLY_OT_THRESHOLD}hr OT spill (applied at finalize). Hover any cell to see the billed value if different.`}>Std</th>
+                        <th style={{ textAlign: "right" }} title={`Pay hours after Connor's rules: ${PAYROLL_DAILY_MINIMUM_HOURS}hr daily minimum, weekly ${PAYROLL_WEEKLY_OT_THRESHOLD}hr OT spill (applied at finalize). Hover any cell to see the billed value if different.`}>Std</th>
                         <th style={{ textAlign: "right" }}>OT</th>
                         <th style={{ textAlign: "right" }}>DT</th>
                         <th style={{ textAlign: "right" }}>Total</th>
@@ -889,7 +993,7 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
                         const adjusted = r.payAdjustmentReason ? r.payAdjustmentReason : null;
                         // Per-bucket tooltip. Always shows:
                         //   - "Billed: X.XX" if pay differs from billed
-                        //   - The adjustment reason (5hr min, rounded up, weekly OT) if any
+                        //   - The adjustment reason (5hr min, weekly OT) if any
                         // So every adjusted row's cells explain themselves on hover, even
                         // when the bucket happens to match billed (e.g. Matthew Harris's
                         // 4hr Forklift row didn't bump but shares the shift's adjustment).
