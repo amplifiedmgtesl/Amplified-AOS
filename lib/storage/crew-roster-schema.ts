@@ -4,15 +4,18 @@
  * Both crew-roster-export.ts (writes the workbook) and crew-roster-import.ts
  * (reads it back) import these constants so the two halves can never drift.
  *
+ * Version 2 (#126, 2026-12-05): the coordinators' layout — one tab per job
+ * day, an info block in column A, the crew table from column B, grouped by
+ * role, and two rows for a person with two roles that day.
+ *
  * Design spec: docs/crew-roster-spreadsheet-spec.md
  */
 
-export const ROSTER_SCHEMA_VERSION = 1;
+export const ROSTER_SCHEMA_VERSION = 2;
 
-/** Sheet (tab) names. */
+/** Fixed sheet (tab) names. Every other tab is a day tab (named MMDD) or the
+ *  coordinators' own scratch tab, which the import ignores. */
 export const SHEET = {
-  jobInfo: "Job Info",
-  crew: "Crew",
   employees: "Employees",
   validRoles: "Valid Roles",
   /** very-hidden machine-stamp sheet — the import job-identity guard reads this */
@@ -21,38 +24,50 @@ export const SHEET = {
 
 export type RosterSource = "requirements" | "quote";
 
+/** Column A of a day tab: venue, Date, Request, Call Time. Free text. */
+export const DAY_INFO_COL = 1;
+
 /**
- * Crew tab columns, 1-based, in write order. Header row is row 1; data starts
- * row 2. Columns from `dayId` on are hidden — machine binding ids so re-import
- * never has to text-match.
+ * Day-tab crew table, 1-based columns, in write order. Header row is row 1,
+ * data from row 2, a blank row between role groups. Columns from
+ * `assignmentId` on are hidden.
  */
-export const CREW_COL = {
-  date: 1,        // the binding source of truth for the day (no day-of-week column — avoids editing one but not the other)
-  shift: 2,
-  call: 3,
-  start: 4,
-  end: 5,
-  position: 6,    // dropdown-validated against the distinct positions list
-  specialty: 7,   // dropdown cascades from the chosen position (valid pairs only)
-  employee: 8,    // dropdown-validated against Employees; the one field they fill
-  confirmed: 9,   // Yes/No
-  notes: 10,
-  status: 11,     // written on (re-)export; read-only guidance
+export const DAY_COL = {
+  count: 2,       // restarts at 1 for each role group
+  position: 3,    // dropdown (Valid Roles)
+  specialty: 4,   // dropdown that cascades from the row's Position
+  shift: 5,       // dropdown of the job's shifts
+  employee: 6,    // dropdown of the Employees tab — the field they fill
+  first: 7,       // filled from Employee by formula
+  last: 8,
+  phone: 9,
+  in: 10,         // this person's planned In for this line (the day's when blank)
+  out: 11,
+  reminder: 12,   // Yes/No
+  confirmed: 13,  // Yes/No
+  notes: 14,
+  status: 15,     // written on (re-)export; read-only guidance
   // hidden binding ids
-  dayId: 12,
-  shiftId: 13,
-  specialtyId: 14,
-  positionId: 15,
   assignmentId: 16,
+  positionId: 17,
+  specialtyId: 18,
+  shiftId: 19,
+  /** Row 1 of this column holds the tab's AOS day id. The tab's day comes
+   *  from it, never from the Date text or the tab name. */
+  dayId: 20,
 } as const;
 
-export const CREW_HEADERS = [
-  "Date", "Shift", "Call", "Start", "End",
-  "Position", "Specialty", "Employee", "Confirmed", "Notes", "Status",
-  "day_id", "shift_id", "specialty_id", "position_id", "assignment_id",
-];
+export const DAY_HEADERS: Record<keyof typeof DAY_COL, string> = {
+  count: "Count", position: "Position", specialty: "Specialty", shift: "Shift",
+  employee: "Employee", first: "First Name", last: "Last Name", phone: "Phone",
+  in: "In", out: "Out", reminder: "Reminder Sent", confirmed: "Confirmed",
+  notes: "Notes", status: "Status",
+  assignmentId: "assignment_id", positionId: "position_id", specialtyId: "specialty_id", shiftId: "shift_id",
+  dayId: "", // the cell holds the day id itself
+};
 
-export const CREW_FIRST_HIDDEN_COL = CREW_COL.dayId;
+export const DAY_FIRST_HIDDEN_COL = DAY_COL.assignmentId;
+export const DAY_LAST_COL = DAY_COL.dayId;
 
 /** Employees tab columns, 1-based. `employeeKey` (last) is hidden. */
 export const EMP_COL = {
@@ -80,12 +95,10 @@ export const ROLE_COL = {
   specialty: 2,
   specialtyId: 3, // hidden — authoritative id for (position,specialty) name→id resolution on import
   positionList: 4, // hidden — distinct positions; source for the Position dropdown
+  shiftList: 5,   // hidden — the job's shift labels; source for the Shift dropdown
 } as const;
 
-export const ROLE_HEADERS = ["Position", "Specialty", "specialty_id", "Positions"];
-
-/** Max data rows a validation list / formula range spans. Generous headroom. */
-export const MAX_LIST_ROWS = 2000;
+export const ROLE_HEADERS = ["Position", "Specialty", "specialty_id", "Positions", "Shifts"];
 
 /** Machine stamp written to the _meta sheet (A1, JSON). The import guard
  *  compares `jobRequestId` against the screen's job before any write. */
@@ -100,5 +113,16 @@ export type RosterMeta = {
   exportedAt: string; // ISO; stamped by the caller (Date is unavailable in some sandboxes)
 };
 
-export const CONFIRMED_YES = "Yes";
-export const CONFIRMED_NO = "No";
+export const YES = "Yes";
+export const NO = "No";
+
+/** Tab name for a job day: MMDD, as the coordinators name them. A second day
+ *  with the same MMDD (a job spanning a year) gets the year added. */
+export function dayTabName(eventDate: string, taken: Set<string>): string {
+  const base = eventDate.length >= 10 ? eventDate.slice(5, 7) + eventDate.slice(8, 10) : (eventDate || "Day");
+  let name = base;
+  if (taken.has(name.toLowerCase())) name = `${base} ${eventDate.slice(0, 4)}`;
+  for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${base} (${i})`;
+  taken.add(name.toLowerCase());
+  return name;
+}

@@ -571,13 +571,14 @@ export function JobRequestCrewSection({
         (result.assignmentsDeleted ? `• ${result.assignmentsDeleted} removed\n` : "") +
         (result.employeesCreated ? `• ${result.employeesCreated} new employee${result.employeesCreated === 1 ? "" : "s"} added\n` : "") +
         (result.employeesUpdated ? `• ${result.employeesUpdated} employee contact${result.employeesUpdated === 1 ? "" : "s"} updated\n` : "") +
-        (result.employeesLinked ? `• ${result.employeesLinked} matched to existing people\n` : "");
+        (result.employeesLinked ? `• ${result.employeesLinked} matched to existing people\n` : "") +
+        (result.tabsIgnored.length ? `• Left alone (not AOS day tabs): ${result.tabsIgnored.join(", ")}\n` : "");
       const warnBlock = result.warnings.length
         ? `\n⚠ Please check:\n` + result.warnings.map((w) => `• ${w}`).join("\n") + "\n"
         : "";
       const tail = result.skipped.length
         ? `\n⚠ ${result.skipped.length} row${result.skipped.length === 1 ? "" : "s"} need attention. ` +
-          `A refreshed file "${filename}" was downloaded — open it and check the Status column on the Crew tab, fix those rows, then re-upload.`
+          `A refreshed file "${filename}" was downloaded — open it and check the Status column on each day's tab, fix those rows, then re-upload.`
         : `\nEverything imported cleanly${result.warnings.length ? " (aside from the notes above)" : " — no review needed"}. A refreshed copy "${filename}" was downloaded for your records.`;
       window.alert(summary + warnBlock + tail);
     } catch (err: any) {

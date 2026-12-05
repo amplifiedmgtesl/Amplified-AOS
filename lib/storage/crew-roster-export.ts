@@ -1,13 +1,14 @@
 /**
  * Crew-roster spreadsheet — EXPORT side.
  *
- * Builds a self-contained .xlsx workbook for a job's coordinator: pre-filled
- * crew slots (one row per needed seat), the active employee roster, the valid
- * roles for the job, a human-readable Job Info tab, and a very-hidden machine
- * stamp the importer's job-identity guard checks.
+ * Builds the coordinators' workbook for a job (v2, #126): one tab per job day
+ * (named MMDD) with the day's info in column A and the crew from column B,
+ * grouped by role, one row per seat. A person with two roles that day has two
+ * rows. Then the Employees tab (radius-trimmed), Valid Roles (the dropdown
+ * sources) and a very-hidden machine stamp the import's job guard checks.
  *
- * Source of the slots = "requirements" (job_request_crew_needs) or "quote"
- * (the active quote's lines). See docs/crew-roster-spreadsheet-spec.md.
+ * Seats come from "requirements" (job_request_crew_needs) or "quote" (the
+ * active quote's lines). See docs/crew-roster-spreadsheet-spec.md.
  */
 
 import { supabase } from "@/lib/supabase/client";
@@ -21,24 +22,29 @@ import {
 } from "@/lib/store/quotes";
 import type {
   JobRequest,
+  JobRequestAssignment,
   JobRequestDay,
   JobRequestShift,
   Position,
   Specialty,
 } from "@/lib/store/types";
 import { loadZipCentroids, distanceBetweenZips, zip5 } from "./zip-distance";
+import { layoutDaySeats, type SeatRole, type SeatTarget, type SeatFill } from "./crew-roster-layout";
 import {
   SHEET,
-  CREW_COL,
-  CREW_HEADERS,
-  CREW_FIRST_HIDDEN_COL,
+  DAY_COL,
+  DAY_HEADERS,
+  DAY_FIRST_HIDDEN_COL,
+  DAY_LAST_COL,
+  DAY_INFO_COL,
   EMP_COL,
   EMP_HEADERS,
   ROLE_COL,
   ROLE_HEADERS,
   ROSTER_SCHEMA_VERSION,
-  CONFIRMED_YES,
-  CONFIRMED_NO,
+  YES,
+  NO,
+  dayTabName,
   type RosterSource,
   type RosterMeta,
 } from "./crew-roster-schema";
@@ -54,24 +60,33 @@ function colLetter(n: number): string {
   return s;
 }
 
-export type RosterSlotRow = {
-  eventDate: string;
-  shiftLabel: string;
-  call: string;
-  start: string;
-  end: string;
-  specialtyName: string;
+/** One crew row on a day tab. */
+export type RosterSheetRow = {
+  count: number | "";
   positionName: string;
+  specialtyName: string;
+  shiftLabel: string;
   employeeName: string;
+  inTime: string;
+  outTime: string;
+  reminder: boolean;
   confirmed: boolean;
   notes: string;
   status: string;
-  // hidden binding ids
-  dayId: string;
-  shiftId: string;
-  specialtyId: string;
-  positionId: string;
   assignmentId: string;
+  positionId: string;
+  specialtyId: string;
+  shiftId: string;
+};
+
+export type RosterDayTab = {
+  dayId: string;
+  eventDate: string;
+  name: string;
+  /** Column A, top down. */
+  info: string[];
+  /** null = the blank row between role groups. */
+  rows: (RosterSheetRow | null)[];
 };
 
 export type RosterRoleRow = { positionName: string; specialtyName: string; specialtyId: string };
@@ -89,25 +104,19 @@ export type RosterEmployeeRow = {
   employeeKey: string;
 };
 
-export type RosterReconcileRow = {
-  role: string;
-  needed: number;
-  assigned: number;
-  delta: number; // assigned - needed; >0 over, <0 under
-};
-
 export type RosterData = {
   job: JobRequest;
   source: RosterSource;
   quoteDisplayCode?: string;
   quoteId?: string;
   dateRange: string;
-  slots: RosterSlotRow[];
+  dayTabs: RosterDayTab[];
   employees: RosterEmployeeRow[];
   /** Human-readable description of how the Employees tab was trimmed. */
   employeeFilterNote: string;
   roles: RosterRoleRow[];
-  reconciliation: RosterReconcileRow[];
+  /** The job's shift labels, in order — the Shift dropdown. */
+  shiftLabels: string[];
 };
 
 // ─── Data gathering ──────────────────────────────────────────────────────────
@@ -138,9 +147,16 @@ function jobInfoRowToJobRequest(r: any): JobRequest {
   };
 }
 
-function slotKey(dayId: string, shiftId: string, specialtyId: string): string {
-  return `${dayId}::${shiftId || ""}::${specialtyId || ""}`;
+/** "Friday, July 3, 2026" — read as a calendar date, no time zone shift. */
+function longDate(iso: string): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  if (!y || !m || !d) return iso;
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", {
+    timeZone: "UTC", weekday: "long", month: "long", day: "numeric", year: "numeric",
+  });
 }
+
+const span = (a?: string, b?: string) => [a, b].filter(Boolean).join(" – ");
 
 /** Pull everything the workbook needs for a job + chosen source. */
 export async function gatherRoster(
@@ -175,24 +191,19 @@ export async function gatherRoster(
   }));
   const posById = new Map(positions.map((p) => [p.id, p]));
   const spcById = new Map(specialties.map((s) => [s.id, s]));
-  const dayById = new Map(days.map((d) => [d.id, d]));
   const dayByDate = new Map(days.map((d) => [d.eventDate, d]));
   const shiftById = new Map(shifts.map((s: JobRequestShift) => [s.id, s]));
+  const shiftIndex = new Map(shifts.map((s, i) => [s.id, i]));
 
-  const positionNameForSpecialty = (specialtyId?: string): { posId: string; posName: string } => {
-    const s = specialtyId ? spcById.get(specialtyId) : undefined;
-    const p = s ? posById.get(s.positionId) : undefined;
-    return { posId: p?.id ?? "", posName: p?.name ?? "" };
-  };
+  const positionOf = (specialtyId?: string, fallback?: string) =>
+    (specialtyId ? spcById.get(specialtyId)?.positionId : undefined) || fallback || "";
+  const posName = (id: string) => posById.get(id)?.name ?? "";
+  const spcName = (id: string) => spcById.get(id)?.name ?? "";
+  const shiftLabel = (id: string) => (id ? shiftById.get(id)?.label ?? "" : "");
 
-  // ── Build the target seats from the chosen source ──
-  type Target = {
-    dayId: string;
-    shiftId: string;
-    specialtyId: string;
-    status: string; // pre-set flag for bad rows (no day / no specialty)
-  };
-  const targets: Target[] = [];
+  // ── The needed seats, from the chosen source ──
+  const targets: (SeatTarget & { dayId: string })[] = [];
+  let unplaced = 0; // quote seats with no matching job day
 
   if (source === "requirements") {
     const needs = await loadCrewNeedsForRequest(jobRequestId);
@@ -203,7 +214,8 @@ export async function gatherRoster(
           dayId: n.jobRequestDayId,
           shiftId: n.shiftId ?? "",
           specialtyId: n.specialtyId ?? "",
-          status: n.specialtyId ? "" : "⚠ no specialty — set on the requirements tab",
+          positionId: positionOf(n.specialtyId ?? undefined),
+          status: n.specialtyId ? "" : "⚠ no specialty — set it on the requirements tab",
         });
       }
     }
@@ -215,27 +227,17 @@ export async function gatherRoster(
     for (const line of quote.lines) {
       const day = line.quoteDate ? dayByDate.get(line.quoteDate) : undefined;
       const crew = Math.max(0, Math.round(line.crewCount ?? line.qty ?? 0));
-      let status = "";
-      if (!line.quoteDate || !day) status = "⚠ quote line has no matching job day — fix the date";
-      else if (!line.specialtyId) status = "⚠ quote line has no specialty — no derivable position";
+      if (!day) { unplaced += crew; continue; }
       for (let i = 0; i < crew; i++) {
         targets.push({
-          dayId: day?.id ?? "",
+          dayId: day.id,
           shiftId: line.shiftId ?? "",
           specialtyId: line.specialtyId ?? "",
-          status,
+          positionId: positionOf(line.specialtyId ?? undefined),
+          status: line.specialtyId ? "" : "⚠ quote line has no specialty",
         });
       }
     }
-  }
-
-  // ── Pre-fill targets from existing assignments, matched per slot key ──
-  const asgByKey = new Map<string, typeof assignments>();
-  for (const a of assignments) {
-    const k = slotKey(a.jobRequestDayId, a.shiftId ?? "", a.specialtyId ?? "");
-    const arr = asgByKey.get(k) ?? [];
-    arr.push(a);
-    asgByKey.set(k, arr);
   }
 
   // employee names for prefill
@@ -247,101 +249,80 @@ export async function gatherRoster(
     for (const e of er.data ?? []) empNameByKey.set(e.employee_key, e.full_name ?? "");
   }
 
-  const slots: RosterSlotRow[] = [];
-  const consumed = new Set<string>(); // assignment ids consumed by a target
+  const compareRoles = (a: SeatRole, b: SeatRole) =>
+    (shiftIndex.get(a.shiftId) ?? 999) - (shiftIndex.get(b.shiftId) ?? 999) ||
+    posName(a.positionId).localeCompare(posName(b.positionId)) ||
+    spcName(a.specialtyId).localeCompare(spcName(b.specialtyId));
+  const multiShift = shifts.length > 1;
+  const roleLabel = (r: SeatRole) =>
+    [posName(r.positionId) || "?", spcName(r.specialtyId)].filter(Boolean).join(" — ") +
+    (multiShift && r.shiftId ? ` (${shiftLabel(r.shiftId)})` : "");
 
-  const dayMeta = (dayId: string) => {
-    const d: JobRequestDay | undefined = dayById.get(dayId);
-    return {
-      eventDate: d?.eventDate ?? "",
-      call: d?.callTime ?? "",
-      start: d?.startTime ?? "",
-      end: d?.endTime ?? "",
-    };
-  };
+  // ── One tab per day ──
+  const mainById = new Map(assignments.map((a) => [a.id, a]));
+  const taken = new Set<string>();
+  const dayTabs: RosterDayTab[] = [];
+  const ordered = [...days].sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.sortOrder - b.sortOrder);
 
-  /** The day's times, or this person's own when the import set them. */
-  const rowTimes = (m: ReturnType<typeof dayMeta>, a?: (typeof assignments)[number]) => ({
-    ...m,
-    start: a?.plannedIn1 || m.start,
-    end: a?.plannedOut1 || m.end,
-  });
+  for (const d of ordered) {
+    const fills: SeatFill<JobRequestAssignment>[] = assignments
+      .filter((a) => a.jobRequestDayId === d.id)
+      .map((a) => ({
+        item: a,
+        sortOrder: a.sortOrder ?? 0,
+        filled: !!a.employeeKey,
+        shiftId: a.shiftId ?? "",
+        specialtyId: a.specialtyId ?? "",
+        positionId: positionOf(a.specialtyId, a.positionId),
+      }));
+    const groups = layoutDaySeats(targets.filter((t) => t.dayId === d.id), fills, compareRoles);
 
-  for (const t of targets) {
-    const k = slotKey(t.dayId, t.shiftId, t.specialtyId);
-    const pool = asgByKey.get(k) ?? [];
-    const match = pool.find((a) => !consumed.has(a.id));
-    if (match) consumed.add(match.id);
-    const { posName } = positionNameForSpecialty(t.specialtyId);
-    const m = rowTimes(dayMeta(t.dayId), match);
-    slots.push({
-      ...m,
-      shiftLabel: t.shiftId ? (shiftById.get(t.shiftId)?.label ?? "") : "",
-      specialtyName: t.specialtyId ? (spcById.get(t.specialtyId)?.name ?? "") : "",
-      positionName: posName,
-      employeeName: match?.employeeKey ? (empNameByKey.get(match.employeeKey) ?? "") : "",
-      confirmed: !!match?.confirmed,
-      notes: match?.notes ?? "",
-      status: t.status,
-      dayId: t.dayId,
-      shiftId: t.shiftId,
-      specialtyId: t.specialtyId,
-      positionId: positionNameForSpecialty(t.specialtyId).posId,
-      assignmentId: match?.id ?? "",
-    });
+    const rows: (RosterSheetRow | null)[] = [];
+    for (const g of groups) {
+      if (rows.length) rows.push(null);
+      g.rows.forEach((seat, i) => {
+        const a = seat.item;
+        const main = a?.linkedToId ? mainById.get(a.linkedToId) : a;
+        const lineTwo = !!a?.linkedToId;
+        rows.push({
+          count: i + 1,
+          positionName: posName(g.role.positionId),
+          specialtyName: spcName(g.role.specialtyId),
+          shiftLabel: shiftLabel(g.role.shiftId),
+          employeeName: a?.employeeKey ? (empNameByKey.get(a.employeeKey) ?? "") : "",
+          inTime: lineTwo ? (a?.plannedIn2 || d.startTime2 || "") : (a?.plannedIn1 || d.startTime || ""),
+          outTime: lineTwo ? (a?.plannedOut2 || d.endTime2 || "") : (a?.plannedOut1 || d.endTime || ""),
+          reminder: !!main?.reminderSent,
+          confirmed: !!a?.confirmed,
+          notes: lineTwo ? "" : (a?.notes ?? ""),
+          status: seat.status,
+          assignmentId: a?.id ?? "",
+          positionId: g.role.positionId,
+          specialtyId: g.role.specialtyId,
+          shiftId: g.role.shiftId,
+        });
+      });
+    }
+
+    const info = [
+      [job.jobNo, job.eventName].filter(Boolean).join(" · "),
+      job.venue,
+      [job.venueAddress, [job.city, job.state].filter(Boolean).join(", ")].filter(Boolean).join(", "),
+      "",
+      `Date: ${longDate(d.eventDate)}`,
+      "",
+      "Request:",
+      ...groups.map((g) => {
+        const gap = g.assigned - g.needed;
+        const note = gap < 0 ? `${-gap} short` : gap > 0 ? `${gap} over` : "full";
+        return `  ${g.needed} ${roleLabel(g.role)} — ${g.assigned} assigned, ${note}`;
+      }),
+      "",
+      `CALL TIME: ${d.callTime || d.startTime || ""}`,
+      `Times: ${[span(d.startTime, d.endTime), span(d.startTime2, d.endTime2)].filter(Boolean).join(", ")}`,
+    ];
+    dayTabs.push({ dayId: d.id, eventDate: d.eventDate, name: dayTabName(d.eventDate, taken), info, rows });
   }
-
-  // ── Leftover assignments = extras beyond current requirement ──
-  for (const a of assignments) {
-    if (consumed.has(a.id)) continue;
-    const { posName, posId } = positionNameForSpecialty(a.specialtyId);
-    const m = rowTimes(dayMeta(a.jobRequestDayId), a);
-    slots.push({
-      ...m,
-      shiftLabel: a.shiftId ? (shiftById.get(a.shiftId)?.label ?? "") : "",
-      specialtyName: a.specialtyId ? (spcById.get(a.specialtyId)?.name ?? "") : "",
-      positionName: posName,
-      employeeName: a.employeeKey ? (empNameByKey.get(a.employeeKey) ?? "") : "",
-      confirmed: !!a.confirmed,
-      notes: a.notes ?? "",
-      status: "Extra — beyond current requirement",
-      dayId: a.jobRequestDayId,
-      shiftId: a.shiftId ?? "",
-      specialtyId: a.specialtyId ?? "",
-      positionId: posId,
-      assignmentId: a.id,
-    });
-  }
-
-  slots.sort(
-    (x, y) =>
-      x.eventDate.localeCompare(y.eventDate) ||
-      x.shiftLabel.localeCompare(y.shiftLabel) ||
-      x.positionName.localeCompare(y.positionName),
-  );
-
-  // ── Reconciliation: needed (targets) vs assigned, per role ──
-  const neededByRole = new Map<string, number>();
-  for (const t of targets) {
-    const { posName } = positionNameForSpecialty(t.specialtyId);
-    const label = `${posName || "?"} — ${t.specialtyId ? (spcById.get(t.specialtyId)?.name ?? "?") : "?"}`;
-    neededByRole.set(label, (neededByRole.get(label) ?? 0) + 1);
-  }
-  const assignedByRole = new Map<string, number>();
-  for (const a of assignments) {
-    if (!a.employeeKey) continue;
-    const { posName } = positionNameForSpecialty(a.specialtyId);
-    const label = `${posName || "?"} — ${a.specialtyId ? (spcById.get(a.specialtyId)?.name ?? "?") : "?"}`;
-    assignedByRole.set(label, (assignedByRole.get(label) ?? 0) + 1);
-  }
-  const allRoleLabels = new Set([...neededByRole.keys(), ...assignedByRole.keys()]);
-  const reconciliation: RosterReconcileRow[] = Array.from(allRoleLabels)
-    .sort()
-    .map((role) => {
-      const needed = neededByRole.get(role) ?? 0;
-      const assigned = assignedByRole.get(role) ?? 0;
-      return { role, needed, assigned, delta: assigned - needed };
-    });
 
   // ── Valid Roles: rate-card specialties ∪ specialties used by this job ──
   const roleSpecIds = new Set<string>();
@@ -375,6 +356,16 @@ export async function gatherRoster(
 
   const active = source === "quote" ? await resolveActiveQuoteForJob(jobRequestId) : null;
 
+  // Notes for the whole file go under the first day's info.
+  if (dayTabs[0]) {
+    dayTabs[0].info.push(
+      "",
+      source === "quote" ? `Seats from quote ${active?.displayCode || job.jobNo || ""}`.trim() : "Seats from the job requirements",
+      employeeFilterNote,
+      ...(unplaced ? [`⚠ ${unplaced} quote seat${unplaced === 1 ? " has" : "s have"} no matching job day — fix the quote date`] : []),
+    );
+  }
+
   return {
     job,
     source,
@@ -383,11 +374,11 @@ export async function gatherRoster(
     quoteDisplayCode: active?.displayCode ?? undefined,
     quoteId: active?.id,
     dateRange,
-    slots,
+    dayTabs,
     employees,
     employeeFilterNote,
     roles,
-    reconciliation,
+    shiftLabels: shifts.map((s) => s.label).filter(Boolean),
   };
 }
 
@@ -472,6 +463,8 @@ export async function loadActiveEmployeeRows(): Promise<RosterEmployeeRow[]> {
 
 // ─── Workbook writing ──────────────────────────────────────────────────────────
 
+const HIDDEN_HEADER_FILL = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE7E6E6" } } as const;
+
 /** Build an ExcelJS workbook from gathered data. `exportedAtISO` is passed in
  *  (Date.now is unavailable in some runtimes; the caller stamps it). */
 export async function writeRosterWorkbook(data: RosterData, exportedAtISO: string): Promise<any> {
@@ -479,53 +472,8 @@ export async function writeRosterWorkbook(data: RosterData, exportedAtISO: strin
   const wb = new ExcelJS.Workbook();
   wb.creator = "Amplified AOS";
 
-  // ── Job Info ──
-  const info = wb.addWorksheet(SHEET.jobInfo);
-  info.columns = [{ width: 22 }, { width: 60 }];
-  const infoRow = (label: string, value: string) => info.addRow([label, value]);
-  info.addRow(["JOB ROSTER — fill the Employee column on the Crew tab"]).font = { bold: true, size: 14 };
-  info.addRow([]);
-  infoRow("Job No", data.job.jobNo ?? "");
-  infoRow("Event", data.job.eventName);
-  infoRow("Client", data.job.client);
-  infoRow("Venue", data.job.venue);
-  infoRow("Location", [data.job.city, data.job.state].filter(Boolean).join(", "));
-  infoRow("Dates", data.dateRange);
-  infoRow("Times", [data.job.startTime, data.job.endTime].filter(Boolean).join(" – "));
-  infoRow("Template source", data.source === "quote"
-    ? `Quote ${data.quoteDisplayCode || data.job.jobNo || ""}`.trim()
-    : "Job requirements");
-  infoRow("Exported", exportedAtISO);
-  infoRow("Employee list", data.employeeFilterNote);
-  info.addRow([]);
-  const reconHdr = info.addRow(["Needed vs assigned (by role)"]);
-  reconHdr.font = { bold: true };
-  info.addRow(["Role", "Needed", "Assigned", "Note"]).font = { bold: true };
-  for (const r of data.reconciliation) {
-    const note = r.delta > 0 ? `${r.delta} over` : r.delta < 0 ? `${-r.delta} unfilled` : "OK";
-    info.addRow([r.role, r.needed, r.assigned, note]);
-  }
-
-  // ── Valid Roles (write before Crew so validation can reference it) ──
-  // data.roles is sorted by position then specialty, so each position's
-  // specialties are contiguous — required by the cascading specialty list.
-  const roles = wb.addWorksheet(SHEET.validRoles);
-  roles.addRow(ROLE_HEADERS).font = { bold: true };
-  const distinctPositions: string[] = [];
-  for (const r of data.roles) {
-    roles.addRow([r.positionName, r.specialtyName, r.specialtyId]);
-    if (r.positionName && !distinctPositions.includes(r.positionName)) distinctPositions.push(r.positionName);
-  }
-  // Distinct positions into the hidden positionList column (source for the
-  // Position dropdown). Written down column D independent of the A/B rows.
-  distinctPositions.forEach((p, i) => { roles.getCell(i + 2, ROLE_COL.positionList).value = p; });
-  roles.getColumn(ROLE_COL.specialtyId).hidden = true;
-  roles.getColumn(ROLE_COL.positionList).hidden = true;
-  roles.getColumn(ROLE_COL.position).width = 22;
-  roles.getColumn(ROLE_COL.specialty).width = 22;
-
-  const lastRoleRow = data.roles.length + 1;        // header + role rows
-  const lastPosRow = distinctPositions.length + 1;  // header + distinct positions
+  // Day tabs first (the coordinators' layout), then the lists they draw on.
+  const dayWs = data.dayTabs.map((t) => wb.addWorksheet(t.name));
 
   // ── Employees ──
   const emps = wb.addWorksheet(SHEET.employees);
@@ -535,81 +483,154 @@ export async function writeRosterWorkbook(data: RosterData, exportedAtISO: strin
   }
   emps.getColumn(EMP_COL.employeeKey).hidden = true;
   [22, 14, 14, 16, 26, 28, 16, 8, 10].forEach((w, i) => { emps.getColumn(i + 1).width = w; });
+  emps.views = [{ state: "frozen", ySplit: 1 }];
+
+  // ── Valid Roles ──
+  // data.roles is sorted by position then specialty, so each position's
+  // specialties are contiguous — required by the cascading specialty list.
+  const roles = wb.addWorksheet(SHEET.validRoles);
+  roles.addRow(ROLE_HEADERS).font = { bold: true };
+  const distinctPositions: string[] = [];
+  for (const r of data.roles) {
+    roles.addRow([r.positionName, r.specialtyName, r.specialtyId]);
+    if (r.positionName && !distinctPositions.includes(r.positionName)) distinctPositions.push(r.positionName);
+  }
+  // Dropdown sources down their own hidden columns, independent of the A/B rows.
+  distinctPositions.forEach((p, i) => { roles.getCell(i + 2, ROLE_COL.positionList).value = p; });
+  data.shiftLabels.forEach((s, i) => { roles.getCell(i + 2, ROLE_COL.shiftList).value = s; });
+  roles.getColumn(ROLE_COL.specialtyId).hidden = true;
+  roles.getColumn(ROLE_COL.positionList).hidden = true;
+  roles.getColumn(ROLE_COL.shiftList).hidden = true;
+  roles.getColumn(ROLE_COL.position).width = 22;
+  roles.getColumn(ROLE_COL.specialty).width = 22;
+
+  const lastRoleRow = data.roles.length + 1;
+  const lastPosRow = distinctPositions.length + 1;
 
   // Named ranges drive the cross-sheet dropdowns. A raw cross-sheet range in
   // data validation is unreliable (Excel may drop/repair it); a defined name is
   // the supported way. Sized to current data + a growth buffer so employees the
-  // coordinator appends still appear in the Crew dropdown. (ExcelJS can't write
-  // a dynamic OFFSET/COUNTA name — it corrupts the formula — so we use a fixed
+  // coordinator appends still appear in the dropdown. (ExcelJS can't write a
+  // dynamic OFFSET/COUNTA name — it corrupts the formula — so we use a fixed
   // bound with headroom.)
-  const empListLastRow = data.employees.length + 1 + 200; // header + rows + buffer
+  const empListLastRow = data.employees.length + 1 + 200;
   wb.definedNames.add(`${SHEET.employees}!$A$2:$A$${empListLastRow}`, "EmployeeNames");
-  wb.definedNames.add(`'${SHEET.validRoles}'!$D$2:$D$${lastPosRow}`, "PositionNames");
-
-  // ── Crew ── (Position before Specialty per request)
-  const crew = wb.addWorksheet(SHEET.crew);
-  crew.addRow(CREW_HEADERS).font = { bold: true };
-  for (const s of data.slots) {
-    crew.addRow([
-      s.eventDate, s.shiftLabel, s.call, s.start, s.end,
-      s.positionName, s.specialtyName, s.employeeName, s.confirmed ? CONFIRMED_YES : CONFIRMED_NO, s.notes, s.status,
-      s.dayId, s.shiftId, s.specialtyId, s.positionId, s.assignmentId,
-    ]);
-  }
-  // Hide binding id columns.
-  for (let c = CREW_FIRST_HIDDEN_COL; c <= CREW_HEADERS.length; c++) crew.getColumn(c).hidden = true;
-  [12, 12, 8, 8, 8, 18, 20, 24, 11, 24, 30].forEach((w, i) => { crew.getColumn(i + 1).width = w; });
-
-  // Validation only across the populated range + a buffer for extra rows —
-  // keeps the file lean and the cascade formulas bounded.
-  const posCol = colLetter(CREW_COL.position);
-  const lastDataRow = Math.max(data.slots.length + 1 + 100, 200);
-  for (let r = 2; r <= lastDataRow; r++) {
-    // Position: pick from the distinct-positions named range.
-    crew.getCell(r, CREW_COL.position).dataValidation = {
-      type: "list", allowBlank: true,
-      formulae: ["PositionNames"],
-    };
-    // Specialty: cascades from the row's Position — the contiguous block of
-    // specialties for that position (Valid Roles is sorted by position).
-    crew.getCell(r, CREW_COL.specialty).dataValidation = {
-      type: "list", allowBlank: true,
-      formulae: [
-        `OFFSET('${SHEET.validRoles}'!$B$2,` +
-          `MATCH($${posCol}${r},'${SHEET.validRoles}'!$A$2:$A$${lastRoleRow},0)-1,0,` +
-          `COUNTIF('${SHEET.validRoles}'!$A$2:$A$${lastRoleRow},$${posCol}${r}),1)`,
-      ],
-    };
-    // Employee: named range so appended employees still appear (and the
-    // cross-sheet reference stays reliable).
-    crew.getCell(r, CREW_COL.employee).dataValidation = {
-      type: "list", allowBlank: true,
-      formulae: ["EmployeeNames"],
-    };
-    crew.getCell(r, CREW_COL.confirmed).dataValidation = {
-      type: "list", allowBlank: true, formulae: [`"${CONFIRMED_YES},${CONFIRMED_NO}"`],
-    };
+  wb.definedNames.add(`'${SHEET.validRoles}'!$${colLetter(ROLE_COL.positionList)}$2:$${colLetter(ROLE_COL.positionList)}$${Math.max(lastPosRow, 2)}`, "PositionNames");
+  const hasShifts = data.shiftLabels.length > 0;
+  if (hasShifts) {
+    const c = colLetter(ROLE_COL.shiftList);
+    wb.definedNames.add(`'${SHEET.validRoles}'!$${c}$2:$${c}$${data.shiftLabels.length + 1}`, "ShiftNames");
   }
 
-  // Plain .xlsx can't auto-clear or auto-fill Specialty when Position changes
-  // (that needs a macro). Instead, flag a Specialty that isn't valid for its
-  // Position in red so the coordinator re-picks from the (now-cascaded) list.
-  const specCol = colLetter(CREW_COL.specialty);
-  crew.addConditionalFormatting({
-    ref: `${specCol}2:${specCol}${lastDataRow}`,
-    rules: [
-      {
-        type: "expression",
-        priority: 1,
+  // First/Last/Phone follow the Employee picked, from the Employees tab.
+  const empByName = new Map(data.employees.map((e) => [e.fullName.toLowerCase(), e]));
+  const empCol = colLetter(DAY_COL.employee);
+  const lookup = (r: number, n: number, value: string) => ({
+    formula: `IF($${empCol}${r}="","",IFERROR(VLOOKUP($${empCol}${r},${SHEET.employees}!$A:$D,${n},FALSE),""))`,
+    result: value,
+  });
+
+  const keys = Object.keys(DAY_COL) as (keyof typeof DAY_COL)[];
+  const posCol = colLetter(DAY_COL.position);
+  const specCol = colLetter(DAY_COL.specialty);
+
+  data.dayTabs.forEach((tab, ti) => {
+    const ws = dayWs[ti];
+
+    // Header row, from column B.
+    for (const k of keys) {
+      if (k === "dayId") continue;
+      const cell = ws.getCell(1, DAY_COL[k]);
+      cell.value = DAY_HEADERS[k];
+      cell.font = { bold: true };
+      if (DAY_COL[k] >= DAY_FIRST_HIDDEN_COL) cell.fill = HIDDEN_HEADER_FILL as any;
+    }
+    ws.getCell(1, DAY_COL.dayId).value = tab.dayId;
+
+    tab.rows.forEach((s, i) => {
+      if (!s) return;
+      const r = i + 2;
+      const e = empByName.get(s.employeeName.toLowerCase());
+      const set = (col: number, v: unknown) => { ws.getCell(r, col).value = v as any; };
+      set(DAY_COL.count, s.count);
+      set(DAY_COL.position, s.positionName);
+      set(DAY_COL.specialty, s.specialtyName);
+      set(DAY_COL.shift, s.shiftLabel);
+      set(DAY_COL.employee, s.employeeName);
+      set(DAY_COL.first, lookup(r, 2, e?.first ?? ""));
+      set(DAY_COL.last, lookup(r, 3, e?.last ?? ""));
+      set(DAY_COL.phone, lookup(r, 4, e?.phone ?? ""));
+      set(DAY_COL.in, s.inTime);
+      set(DAY_COL.out, s.outTime);
+      set(DAY_COL.reminder, s.reminder ? YES : NO);
+      set(DAY_COL.confirmed, s.confirmed ? YES : NO);
+      set(DAY_COL.notes, s.notes);
+      set(DAY_COL.status, s.status);
+      set(DAY_COL.assignmentId, s.assignmentId);
+      set(DAY_COL.positionId, s.positionId);
+      set(DAY_COL.specialtyId, s.specialtyId);
+      set(DAY_COL.shiftId, s.shiftId);
+    });
+
+    // Column A: the day's info, top down. Written after the rows so it wins.
+    tab.info.forEach((line, i) => {
+      const cell = ws.getCell(i + 1, DAY_INFO_COL);
+      cell.value = line;
+      if (line.startsWith("CALL TIME") || line.startsWith("Date:") || i === 0) cell.font = { bold: true };
+    });
+
+    for (let c = DAY_FIRST_HIDDEN_COL; c <= DAY_LAST_COL; c++) ws.getColumn(c).hidden = true;
+    const widths: Record<number, number> = {
+      [DAY_INFO_COL]: 44, [DAY_COL.count]: 7, [DAY_COL.position]: 16, [DAY_COL.specialty]: 18,
+      [DAY_COL.shift]: 12, [DAY_COL.employee]: 24, [DAY_COL.first]: 12, [DAY_COL.last]: 14,
+      [DAY_COL.phone]: 14, [DAY_COL.in]: 8, [DAY_COL.out]: 8, [DAY_COL.reminder]: 10,
+      [DAY_COL.confirmed]: 10, [DAY_COL.notes]: 24, [DAY_COL.status]: 30,
+    };
+    for (const [c, w] of Object.entries(widths)) ws.getColumn(Number(c)).width = w;
+    ws.views = [{ state: "frozen", ySplit: 1 }];
+
+    // Dropdowns over the rows plus room to add more. Blank rows between
+    // groups get them too, so a seat can be added anywhere.
+    const lastRow = Math.max(tab.rows.length + 1 + 50, 60);
+    const yesNo = { type: "list" as const, allowBlank: true, formulae: [`"${YES},${NO}"`] };
+    for (let r = 2; r <= lastRow; r++) {
+      ws.getCell(r, DAY_COL.position).dataValidation = { type: "list", allowBlank: true, formulae: ["PositionNames"] };
+      // Specialty cascades from the row's Position — the contiguous block of
+      // that position's specialties (Valid Roles is sorted by position).
+      ws.getCell(r, DAY_COL.specialty).dataValidation = {
+        type: "list", allowBlank: true,
         formulae: [
-          `AND($${specCol}2<>"",COUNTIFS('${SHEET.validRoles}'!$A:$A,$${posCol}2,'${SHEET.validRoles}'!$B:$B,$${specCol}2)=0)`,
+          `OFFSET('${SHEET.validRoles}'!$B$2,` +
+            `MATCH($${posCol}${r},'${SHEET.validRoles}'!$A$2:$A$${lastRoleRow},0)-1,0,` +
+            `COUNTIF('${SHEET.validRoles}'!$A$2:$A$${lastRoleRow},$${posCol}${r}),1)`,
         ],
-        style: {
-          fill: { type: "pattern", pattern: "solid", bgColor: { argb: "FFFFC7CE" } },
-          font: { color: { argb: "FF9C0006" } },
+      };
+      if (hasShifts) {
+        ws.getCell(r, DAY_COL.shift).dataValidation = { type: "list", allowBlank: true, formulae: ["ShiftNames"] };
+      }
+      ws.getCell(r, DAY_COL.employee).dataValidation = { type: "list", allowBlank: true, formulae: ["EmployeeNames"] };
+      ws.getCell(r, DAY_COL.reminder).dataValidation = yesNo;
+      ws.getCell(r, DAY_COL.confirmed).dataValidation = yesNo;
+    }
+
+    // Plain .xlsx can't clear Specialty when Position changes (that needs a
+    // macro), so a Specialty that doesn't belong to its Position turns red.
+    ws.addConditionalFormatting({
+      ref: `${specCol}2:${specCol}${lastRow}`,
+      rules: [
+        {
+          type: "expression",
+          priority: 1,
+          formulae: [
+            `AND($${specCol}2<>"",COUNTIFS('${SHEET.validRoles}'!$A:$A,$${posCol}2,'${SHEET.validRoles}'!$B:$B,$${specCol}2)=0)`,
+          ],
+          style: {
+            fill: { type: "pattern", pattern: "solid", bgColor: { argb: "FFFFC7CE" } },
+            font: { color: { argb: "FF9C0006" } },
+          },
         },
-      },
-    ],
+      ],
+    });
   });
 
   // ── Meta (very hidden machine stamp) ──
@@ -637,11 +658,16 @@ export async function buildRosterWorkbookBlob(
   exportedAtISO: string,
 ): Promise<{ blob: Blob; filename: string }> {
   const data = await gatherRoster(jobRequestId, source);
+  return rosterBlob(data, exportedAtISO, "");
+}
+
+export async function rosterBlob(data: RosterData, exportedAtISO: string, suffix: string): Promise<{ blob: Blob; filename: string }> {
+  if (data.dayTabs.length === 0) throw new Error("This job has no days yet. Add them under Daily Requirements first.");
   const wb = await writeRosterWorkbook(data, exportedAtISO);
   const buf = await wb.xlsx.writeBuffer();
   const blob = new Blob([buf], {
     type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   });
   const safe = (data.job.jobNo || data.job.eventName || "roster").replace(/[^\w.-]+/g, "_");
-  return { blob, filename: `crew-roster_${safe}.xlsx` };
+  return { blob, filename: `crew-roster_${safe}${suffix}.xlsx` };
 }

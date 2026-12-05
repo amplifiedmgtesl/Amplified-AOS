@@ -1,12 +1,17 @@
 /**
- * Crew-roster spreadsheet — IMPORT side.
+ * Crew-roster spreadsheet — IMPORT side (v2, #126: one tab per day).
  *
  * Reads back a workbook produced by crew-roster-export.ts and reconciles it
  * onto a job:
  *   Step 0  job-identity guard (stamp must match the job on screen)
  *   Step A  employees-first — name-match existing or create new (min: a name)
- *   Step B  assignment upsert/delete diff against current assignments
+ *   Step B  each day tab's rows → one person-day each (two roles = a linked
+ *           second row), saved over that day's crew
  *   Step C  re-export with per-row Status notes as the fix loop
+ *
+ * Only tabs carrying an AOS day id are read; the tab decides the day. Any
+ * other tab (the coordinators' scratch tabs) is left alone, and so are the
+ * days whose tab isn't in the file.
  *
  * See docs/crew-roster-spreadsheet-spec.md.
  */
@@ -14,28 +19,25 @@
 import { supabase } from "@/lib/supabase/client";
 import {
   loadAssignmentsForRequest,
-  upsertAssignment,
   deleteAssignment,
+  savePersonDayAssignments,
 } from "./job-request-assignments";
 import { loadJobRequestDays } from "./job-request-days";
 import { loadShifts } from "./job-request-shifts";
-import { parseSheetTime, resolveRowTimes } from "./crew-roster-times";
-import {
-  gatherRoster,
-  writeRosterWorkbook,
-  loadActiveEmployeeRows,
-  type RosterEmployeeRow,
-} from "./crew-roster-export";
+import { parseSheetTime } from "./crew-roster-times";
+import { gatherRoster, rosterBlob, loadActiveEmployeeRows, type RosterEmployeeRow } from "./crew-roster-export";
+import { planSheetCrew, rowsToDelete, type SheetCrewRow, type SheetSkip } from "./crew-roster-layout";
 import {
   SHEET,
-  CREW_COL,
+  DAY_COL,
   EMP_COL,
   ROLE_COL,
-  CONFIRMED_YES,
+  ROSTER_SCHEMA_VERSION,
+  YES,
   type RosterMeta,
   type RosterSource,
 } from "./crew-roster-schema";
-import type { JobRequestAssignment } from "@/lib/store/types";
+import { entriesOf } from "@/lib/timekeeping/person-day";
 
 // ─── Parsed shapes ─────────────────────────────────────────────────────────────
 
@@ -54,26 +56,31 @@ export type ParsedEmployeeRow = {
 };
 
 export type ParsedCrewRow = {
+  sheet: string;
   rowNumber: number;
-  eventDate: string;   // visible Date column, normalized YYYY-MM-DD — authoritative for day binding
+  /** From the tab, never from the row. */
+  dayId: string;
   shiftLabel: string;  // visible Shift column — authoritative for shift binding
   positionName: string;
   specialtyName: string;
+  /** The Employee column, else First + Last. */
   employeeName: string;
   /** HH:MM; "" = blank cell, null = not readable as a time. */
   startTime: string | null;
   endTime: string | null;
+  reminder: boolean;
   confirmed: boolean;
   notes: string;
-  dayId: string;
   shiftId: string;
   specialtyId: string;
-  positionId: string;
-  assignmentId: string;
 };
 
 export type ParsedRoster = {
   meta: RosterMeta;
+  /** Every day tab in the file, rows or not — the days this import owns. */
+  dayTabs: { sheet: string; dayId: string }[];
+  /** Tabs that aren't AOS day tabs, left alone. */
+  ignoredTabs: string[];
   crew: ParsedCrewRow[];
   employees: ParsedEmployeeRow[];
   /** "position||specialty" (lower) -> specialtyId — disambiguates specialty
@@ -99,25 +106,6 @@ function cellStr(ws: any, row: number, col: number): string {
   return String(v);
 }
 
-/** Read a date cell as YYYY-MM-DD regardless of whether Excel kept it as text
- *  or coerced it to a real date (e.g. after the coordinator copied the row). */
-function cellDate(ws: any, row: number, col: number): string {
-  const v = ws.getCell(row, col)?.value;
-  if (v == null) return "";
-  const norm = (x: any): string => {
-    if (x instanceof Date) {
-      return `${x.getUTCFullYear()}-${String(x.getUTCMonth() + 1).padStart(2, "0")}-${String(x.getUTCDate()).padStart(2, "0")}`;
-    }
-    const s = String(x).trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
-    const m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-    if (m) return `${m[3]}-${m[1].padStart(2, "0")}-${m[2].padStart(2, "0")}`;
-    return s;
-  };
-  if (typeof v === "object" && !(v instanceof Date) && "result" in v) return norm((v as any).result);
-  return norm(v);
-}
-
 /** Read a time cell as HH:MM (see parseSheetTime). */
 function cellTime(ws: any, row: number, col: number): string | null {
   const v = ws.getCell(row, col)?.value;
@@ -127,6 +115,8 @@ function cellTime(ws: any, row: number, col: number): string | null {
 }
 
 // ─── Parse ───────────────────────────────────────────────────────────────────
+
+const yes = (s: string) => s.trim().toLowerCase() === YES.toLowerCase();
 
 export async function parseRosterWorkbook(buffer: ArrayBuffer): Promise<ParsedRoster> {
   const ExcelJS = (await import("exceljs")).default;
@@ -143,16 +133,18 @@ export async function parseRosterWorkbook(buffer: ArrayBuffer): Promise<ParsedRo
   } catch {
     throw new Error("Roster job stamp is corrupt. Export a fresh template.");
   }
+  if (meta.schemaVersion !== ROSTER_SCHEMA_VERSION) {
+    throw new Error("This roster file is from the old layout (one Crew tab). Export a fresh one, copy the names across, and import that.");
+  }
 
-  const crewWs = wb.getWorksheet(SHEET.crew);
   const empWs = wb.getWorksheet(SHEET.employees);
   const roleWs = wb.getWorksheet(SHEET.validRoles);
-  if (!crewWs || !empWs) throw new Error("Roster workbook is missing the Crew or Employees tab.");
+  if (!empWs) throw new Error("Roster workbook is missing the Employees tab.");
 
   const roleByPosSpec = new Map<string, string>();
   const roleSpecByName = new Map<string, string>();
   if (roleWs) {
-    roleWs.eachRow((row: any, n: number) => {
+    roleWs.eachRow((_row: any, n: number) => {
       if (n === 1) return;
       const pos = cellStr(roleWs, n, ROLE_COL.position).trim();
       const name = cellStr(roleWs, n, ROLE_COL.specialty).trim();
@@ -165,11 +157,11 @@ export async function parseRosterWorkbook(buffer: ArrayBuffer): Promise<ParsedRo
   }
 
   const employees: ParsedEmployeeRow[] = [];
-  empWs.eachRow((row: any, n: number) => {
+  empWs.eachRow((_row: any, n: number) => {
     if (n === 1) return;
     const first = cellStr(empWs, n, EMP_COL.first).trim();
     const last = cellStr(empWs, n, EMP_COL.last).trim();
-    // Full Name is what the Crew dropdown shows, but tolerate a coordinator who
+    // Full Name is what the dropdown shows, but tolerate a coordinator who
     // filled only First/Last — derive the name so the row still imports.
     const fullName = cellStr(empWs, n, EMP_COL.fullName).trim() || [first, last].filter(Boolean).join(" ");
     if (!fullName) return;
@@ -188,29 +180,40 @@ export async function parseRosterWorkbook(buffer: ArrayBuffer): Promise<ParsedRo
     });
   });
 
+  const fixed = new Set<string>(Object.values(SHEET));
+  const dayTabs: ParsedRoster["dayTabs"] = [];
+  const ignoredTabs: string[] = [];
   const crew: ParsedCrewRow[] = [];
-  crewWs.eachRow((row: any, n: number) => {
-    if (n === 1) return;
-    crew.push({
-      rowNumber: n,
-      eventDate: cellDate(crewWs, n, CREW_COL.date),
-      shiftLabel: cellStr(crewWs, n, CREW_COL.shift).trim(),
-      positionName: cellStr(crewWs, n, CREW_COL.position).trim(),
-      specialtyName: cellStr(crewWs, n, CREW_COL.specialty).trim(),
-      employeeName: cellStr(crewWs, n, CREW_COL.employee).trim(),
-      startTime: cellTime(crewWs, n, CREW_COL.start),
-      endTime: cellTime(crewWs, n, CREW_COL.end),
-      confirmed: cellStr(crewWs, n, CREW_COL.confirmed).trim().toLowerCase() === CONFIRMED_YES.toLowerCase(),
-      notes: cellStr(crewWs, n, CREW_COL.notes).trim(),
-      dayId: cellStr(crewWs, n, CREW_COL.dayId).trim(),
-      shiftId: cellStr(crewWs, n, CREW_COL.shiftId).trim(),
-      specialtyId: cellStr(crewWs, n, CREW_COL.specialtyId).trim(),
-      positionId: cellStr(crewWs, n, CREW_COL.positionId).trim(),
-      assignmentId: cellStr(crewWs, n, CREW_COL.assignmentId).trim(),
-    });
-  });
+  for (const ws of wb.worksheets) {
+    if (fixed.has(ws.name)) continue;
+    const dayId = cellStr(ws, 1, DAY_COL.dayId).trim();
+    if (!dayId) { ignoredTabs.push(ws.name); continue; }
+    dayTabs.push({ sheet: ws.name, dayId });
+    for (let n = 2; n <= ws.rowCount; n++) {
+      const employeeName = cellStr(ws, n, DAY_COL.employee).trim() ||
+        [cellStr(ws, n, DAY_COL.first).trim(), cellStr(ws, n, DAY_COL.last).trim()].filter(Boolean).join(" ");
+      if (!employeeName) continue; // open seat or spacer row
+      crew.push({
+        sheet: ws.name,
+        rowNumber: n,
+        dayId,
+        shiftLabel: cellStr(ws, n, DAY_COL.shift).trim(),
+        positionName: cellStr(ws, n, DAY_COL.position).trim(),
+        specialtyName: cellStr(ws, n, DAY_COL.specialty).trim(),
+        employeeName,
+        startTime: cellTime(ws, n, DAY_COL.in),
+        endTime: cellTime(ws, n, DAY_COL.out),
+        reminder: yes(cellStr(ws, n, DAY_COL.reminder)),
+        confirmed: yes(cellStr(ws, n, DAY_COL.confirmed)),
+        notes: cellStr(ws, n, DAY_COL.notes).trim(),
+        shiftId: cellStr(ws, n, DAY_COL.shiftId).trim(),
+        specialtyId: cellStr(ws, n, DAY_COL.specialtyId).trim(),
+      });
+    }
+  }
+  if (dayTabs.length === 0) throw new Error("No day tabs found in this file. Export a fresh roster and fill that in.");
 
-  return { meta, crew, employees, roleByPosSpec, roleSpecByName };
+  return { meta, dayTabs, ignoredTabs, crew, employees, roleByPosSpec, roleSpecByName };
 }
 
 // ─── Name matching (deliberately name-based; phone/email too dirty to require) ──
@@ -352,7 +355,11 @@ export type ImportResult = {
   assignmentsDeleted: number;
   /** How many of those have their own start/end, different from the day's. */
   ownTimes: number;
-  skipped: { rowNumber: number; employeeName: string; reason: string }[];
+  /** Rows not imported, with the tab and reason (written back to the Status column). */
+  skipped: SheetSkip[];
+  /** Day tabs read, and other tabs left alone (the coordinators' scratch tabs). */
+  tabsRead: number;
+  tabsIgnored: string[];
   /** Non-blocking notices — e.g. a new employee whose First/Last didn't match
    *  the Full Name (Excel autocomplete), reconciled from the Full Name. */
   warnings: string[];
@@ -423,6 +430,8 @@ export async function commitRosterImport(
     assignmentsDeleted: 0,
     ownTimes: 0,
     skipped: [],
+    tabsRead: 0,
+    tabsIgnored: parsed.ignoredTabs,
     warnings: [],
   };
 
@@ -484,113 +493,83 @@ export async function commitRosterImport(
     result.employeesUpdated++;
   }
 
-  // ── Step B: build desired assignments + diff ──
-  // Binding is driven by the VISIBLE columns (Date, Shift, Position/Specialty),
-  // not the hidden ids — so a coordinator can copy a row to other days (Excel
-  // copies the hidden cells too) and it still binds to the day the row shows.
-  // Hidden ids are only a fallback when the visible value can't be resolved.
+  // ── Step B: each day tab's rows → person-days ──
+  // The role comes from the VISIBLE columns (Position/Specialty, Shift), not
+  // the hidden ids — a coordinator can copy a row and change its dropdowns.
+  // Hidden ids are only a fallback when the visible value is blank.
   const jobDays = await loadJobRequestDays(jobRequestId);
   const dayById = new Map(jobDays.map((d) => [d.id, d]));
-  const jobDayIds = new Set(jobDays.map((d) => d.id));
-  const dayByDate = new Map(jobDays.map((d) => [d.eventDate, d.id]));
   const shifts = await loadShifts(jobRequestId);
   const shiftByLabel = new Map(shifts.map((s) => [s.label.toLowerCase(), s.id]));
+  const shiftIds = new Set(shifts.map((s) => s.id));
 
-  // specialty -> position lookup for derivation + validation
   const spcRes = await supabase.from("specialties").select("id, position_id");
   if (spcRes.error) throw spcRes.error;
   const posBySpecialty = new Map<string, string>();
   for (const s of spcRes.data ?? []) posBySpecialty.set(s.id, s.position_id);
 
-  const existing = await loadAssignmentsForRequest(jobRequestId);
-  const existingBySig = new Map<string, JobRequestAssignment>();
-  for (const a of existing) existingBySig.set(`${a.jobRequestDayId}::${a.shiftId || ""}::${a.employeeKey || ""}`, a);
+  const ownedDays = new Set<string>();
+  for (const t of parsed.dayTabs) {
+    if (dayById.has(t.dayId)) ownedDays.add(t.dayId);
+    else result.warnings.push(`Tab ${t.sheet} is for a day that's no longer on this job, so it was left out.`);
+  }
+  result.tabsRead = ownedDays.size;
 
-  const desired: JobRequestAssignment[] = [];
-  const desiredSig = new Set<string>(); // dayId|shift|employeeKey — dedupe + keep-detection
-  let sortOrder = 0;
+  const skip = (r: ParsedCrewRow, reason: string) =>
+    result.skipped.push({ sheet: r.sheet, dayId: r.dayId, rowNumber: r.rowNumber, employeeName: r.employeeName, reason });
 
+  const rows: SheetCrewRow[] = [];
   for (const r of parsed.crew) {
-    if (!r.employeeName) continue; // unfilled slot — nothing to create
+    if (!ownedDays.has(r.dayId)) continue;
     const employeeKey = keyByName.get(normName(r.employeeName));
-    if (!employeeKey) {
-      result.skipped.push({ rowNumber: r.rowNumber, employeeName: r.employeeName, reason: "employee not found on the Employees tab" });
-      continue;
-    }
-    // Day: visible Date first (copy-paste safe), hidden day_id as fallback.
-    // The VISIBLE Date is authoritative. If it's filled but isn't a day on this
-    // job, stop and say so — don't silently fall back to the hidden day_id (that
-    // would make a date edit look ignored). Only use the hidden id when the
-    // visible Date is blank.
-    let dayId = "";
-    if (r.eventDate) dayId = dayByDate.get(r.eventDate) ?? "";
-    else if (jobDayIds.has(r.dayId)) dayId = r.dayId;
-    if (!dayId) {
-      const reason = r.eventDate
-        ? `date ${r.eventDate} isn't a day on this job — add it under Daily Requirements, or fix the date`
-        : "row has no date";
-      result.skipped.push({ rowNumber: r.rowNumber, employeeName: r.employeeName, reason });
-      continue;
-    }
-    // Shift: visible label first, hidden shift_id only when no label is shown.
+    if (!employeeKey) { skip(r, "employee not found on the Employees tab"); continue; }
+
     let shiftId = "";
-    if (r.shiftLabel) shiftId = shiftByLabel.get(r.shiftLabel.toLowerCase()) ?? "";
-    else if (r.shiftId) shiftId = r.shiftId;
-    // Specialty: visible (position,specialty) pair first, then specialty name,
-    // then hidden id — so changing the dropdown on a copied row wins.
+    if (r.shiftLabel) {
+      shiftId = shiftByLabel.get(r.shiftLabel.toLowerCase()) ?? "";
+      if (!shiftId) { skip(r, `shift "${r.shiftLabel}" isn't on this job`); continue; }
+    } else if (shiftIds.has(r.shiftId)) shiftId = r.shiftId;
+
     let specialtyId =
       parsed.roleByPosSpec.get(`${r.positionName.toLowerCase()}||${r.specialtyName.toLowerCase()}`) ||
       (r.specialtyName ? parsed.roleSpecByName.get(r.specialtyName.toLowerCase()) : "") ||
       r.specialtyId ||
       "";
     if (specialtyId && !posBySpecialty.has(specialtyId)) specialtyId = ""; // stale id
-    if (!specialtyId) {
-      result.skipped.push({ rowNumber: r.rowNumber, employeeName: r.employeeName, reason: `"${r.specialtyName || "(blank)"}" is not a valid role` });
-      continue;
-    }
-    const positionId = posBySpecialty.get(specialtyId) ?? "";
-    const sig = `${dayId}::${shiftId || ""}::${employeeKey}`;
-    if (desiredSig.has(sig)) {
-      result.skipped.push({ rowNumber: r.rowNumber, employeeName: r.employeeName, reason: "duplicate (same day, shift, employee)" });
-      continue;
-    }
-    desiredSig.add(sig);
-    // Reuse the existing assignment's id when one already covers this slot
-    // (idempotent update); otherwise mint a fresh id. The hidden assignment_id
-    // is intentionally NOT trusted — a copied row carries a stale one.
-    const id = existingBySig.get(sig)?.id || newAssignmentId();
-    const times = resolveRowTimes(r.startTime, r.endTime, dayById.get(dayId) ?? {});
-    if (times.plannedIn1 || times.plannedOut1) result.ownTimes++;
-    if (times.warning) {
-      result.warnings.push(`${r.employeeName}, ${[r.eventDate, r.shiftLabel].filter(Boolean).join(" ")}: ${times.warning}.`);
-    }
-    desired.push({
-      id,
-      jobRequestDayId: dayId,
+    if (!specialtyId) { skip(r, `"${r.specialtyName || "(blank)"}" is not a valid role`); continue; }
+
+    rows.push({
+      sheet: r.sheet,
+      rowNumber: r.rowNumber,
+      dayId: r.dayId,
       employeeKey,
-      positionId: positionId || undefined,
+      employeeName: r.employeeName,
+      positionId: posBySpecialty.get(specialtyId) ?? "",
       specialtyId,
-      shiftId: shiftId || undefined,
+      shiftId,
+      startTime: r.startTime,
+      endTime: r.endTime,
       confirmed: r.confirmed,
-      notes: r.notes || undefined,
-      sortOrder: sortOrder++,
-      plannedIn1: times.plannedIn1,
-      plannedOut1: times.plannedOut1,
+      reminder: r.reminder,
+      notes: r.notes,
     });
   }
 
-  // Existing assignments not present in the sheet (by slot signature) → delete.
-  for (const a of existing) {
-    const sig = `${a.jobRequestDayId}::${a.shiftId || ""}::${a.employeeKey || ""}`;
-    if (!desiredSig.has(sig)) {
-      await deleteAssignment(a.id);
-      result.assignmentsDeleted++;
-    }
-  }
+  const existing = (await loadAssignmentsForRequest(jobRequestId)).filter((a) => ownedDays.has(a.jobRequestDayId));
+  const plan = planSheetCrew(rows, existing, dayById, newAssignmentId);
+  result.skipped.push(...plan.skipped);
+  result.warnings.push(...plan.warnings);
+  result.ownTimes = plan.ownTimes;
 
-  for (const a of desired) {
-    await upsertAssignment(a);
-    result.assignmentsUpserted++;
+  // Remove who's gone first, so nobody's new row collides with an old one.
+  for (const id of rowsToDelete(existing, plan.days)) {
+    await deleteAssignment(id);
+    result.assignmentsDeleted++;
+  }
+  for (const d of plan.days) {
+    const saved = entriesOf(d);
+    await savePersonDayAssignments(saved);
+    result.assignmentsUpserted += saved.length;
   }
 
   return result;
@@ -599,7 +578,7 @@ export async function commitRosterImport(
 // ─── Step C: re-export the fix-loop workbook ───────────────────────────────────
 
 /** Build the post-import workbook: fresh committed state + any skipped rows
- *  appended with their reason in the Status column. */
+ *  added to their day's tab with the reason in the Status column. */
 export async function buildReexportBlob(
   jobRequestId: string,
   source: RosterSource,
@@ -607,20 +586,16 @@ export async function buildReexportBlob(
   skipped: ImportResult["skipped"],
 ): Promise<{ blob: Blob; filename: string }> {
   const data = await gatherRoster(jobRequestId, source);
-  // Append skipped rows so the coordinator can see + fix them.
   for (const s of skipped) {
-    data.slots.push({
-      eventDate: "", shiftLabel: "", call: "", start: "", end: "",
-      specialtyName: "", positionName: "", employeeName: s.employeeName,
-      confirmed: false, notes: "", status: `⚠ skipped — ${s.reason}`,
-      dayId: "", shiftId: "", specialtyId: "", positionId: "", assignmentId: "",
+    const tab = data.dayTabs.find((t) => t.dayId === s.dayId) ?? data.dayTabs[0];
+    if (!tab) continue;
+    if (tab.rows.length) tab.rows.push(null);
+    tab.rows.push({
+      count: "", positionName: "", specialtyName: "", shiftLabel: "", employeeName: s.employeeName,
+      inTime: "", outTime: "", reminder: false, confirmed: false, notes: "",
+      status: `⚠ skipped (row ${s.rowNumber}) — ${s.reason}`,
+      assignmentId: "", positionId: "", specialtyId: "", shiftId: "",
     });
   }
-  const wb = await writeRosterWorkbook(data, exportedAtISO);
-  const buf = await wb.xlsx.writeBuffer();
-  const blob = new Blob([buf], {
-    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  });
-  const safe = (data.job.jobNo || data.job.eventName || "roster").replace(/[^\w.-]+/g, "_");
-  return { blob, filename: `crew-roster_${safe}_reviewed.xlsx` };
+  return rosterBlob(data, exportedAtISO, "_reviewed");
 }
