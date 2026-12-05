@@ -35,6 +35,8 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { loadJobRequestDays } from "@/lib/storage/job-request-days";
 import { loadAssignmentsForRequest } from "@/lib/storage/job-request-assignments";
+import { crewDayPlan, orderCrew, pairCrew } from "@/lib/timekeeping/crew-day";
+import { entriesOf } from "@/lib/timekeeping/person-day";
 import { loadShifts } from "@/lib/storage/job-request-shifts";
 import { formatClock } from "@/lib/time-utils";
 import {
@@ -161,20 +163,19 @@ export function CrewScheduleReport({
         <div className="csr-empty">No days defined for this job yet.</div>
       ) : (
         days.filter((d) => dayFilter === "all" || d.eventDate === dayFilter).map((d) => {
+          // One per person per day: a second role is their line 2 (#126).
           const dayAsg = sortForPrint(
-            assignments
-              .filter((a) => a.jobRequestDayId === d.id)
-              .filter((a) => includeUnassigned || (a.employeeKey && a.confirmed))
-              .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+            pairCrew(orderCrew(assignments.filter((a) => a.jobRequestDayId === d.id)))
+              .filter(({ main: a }) => includeUnassigned || (a.employeeKey && a.confirmed)),
             sort,
-            (a) => ({
+            ({ main: a }) => ({
               ...splitFullName(a.employeeKey ? employeesByKey.get(a.employeeKey)?.fullName : ""),
               position: positionsById.get(a.positionId || "")?.name || "",
               specialty: specialtiesById.get(a.specialtyId || "")?.name || "",
             }),
           );
           const window = dayWindowText(d);
-          const showKey = dayAsg.some((a) => anyOverride(plannedRanges(a, d)));
+          const showKey = dayAsg.some((p) => anyOverride(plannedRanges(crewDayPlan(p), d)));
           // #84: join the meta parts so there is no leading "·" when there is no call time.
           const meta = [
             d.callTime ? `Call ${formatClock(d.callTime)}` : "",
@@ -200,10 +201,15 @@ export function CrewScheduleReport({
                       <th>Phone</th>
                     </tr>
                   </thead>
-                  {dayAsg.map((a) => {
+                  {dayAsg.map((p) => {
+                    const a = p.main;
                     const emp = a.employeeKey ? employeesByKey.get(a.employeeKey) : null;
-                    const pos = positionsById.get(a.positionId || "")?.name || "—";
-                    const spc = specialtiesById.get(a.specialtyId || "")?.name || "";
+                    const role = (r: JobRequestAssignment) => {
+                      const pos = positionsById.get(r.positionId || "")?.name || "—";
+                      const spc = specialtiesById.get(r.specialtyId || "")?.name || "";
+                      return spc ? `${pos} · ${spc}` : pos;
+                    };
+                    const shiftOf = (r: JobRequestAssignment) => (r.shiftId ? (shiftsById.get(r.shiftId)?.label || "") : "");
                     return (
                       // One tbody per person so a page break never splits a row (#99).
                       <tbody key={a.id} className="print-person">
@@ -212,10 +218,10 @@ export function CrewScheduleReport({
                             {emp?.fullName || <span className="csr-unfilled">{UNASSIGNED_LABEL}</span>}
                             {!a.confirmed && <span className="csr-unconfirmed"> — unconfirmed</span>}
                           </td>
-                          <td>{spc ? `${pos} · ${spc}` : pos}</td>
-                          {anyShift && <td>{a.shiftId ? (shiftsById.get(a.shiftId)?.label || "") : ""}</td>}
+                          <td>{entriesOf(p).map((r) => <div key={r.id}>{role(r)}</div>)}</td>
+                          {anyShift && <td>{entriesOf(p).map((r) => <div key={r.id}>{shiftOf(r)}</div>)}</td>}
                           <td>
-                            <PrintTimeRanges ranges={plannedRanges(a, d)}
+                            <PrintTimeRanges ranges={plannedRanges(crewDayPlan(p), d)}
                               empty={<span className="csr-unfilled">no time set</span>} />
                           </td>
                           <td>{formatPhone(emp?.phone)}</td>

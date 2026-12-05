@@ -244,9 +244,9 @@ small,.muted{color:var(--muted)}
 
 /* #125: every person has two lines. Sign IN is for the printed sheet only. */
 @media screen{
-  .timesheet-grid .sig-box,.timesheet-grid .sig-box-th,.timesheet-grid col.c-sign{display:none}
+  :is(.timesheet-grid,.crew-grid) .sig-box,:is(.timesheet-grid,.crew-grid) .sig-box-th,:is(.timesheet-grid,.crew-grid) col.c-sign{display:none}
 }
-.timesheet-grid .line-row > td{padding-top:4px;padding-bottom:4px}
+:is(.timesheet-grid,.crew-grid) .line-row > td{padding-top:4px;padding-bottom:4px}
 /* A wide sheet scrolls inside its own box; it must not widen the page and push
    the toolbar off the screen. */
 @media screen{
@@ -256,44 +256,51 @@ small,.muted{color:var(--muted)}
   /* Status and its buttons stay in view while the rest scrolls sideways. */
   .line-table thead th:last-child,.line-table .line-row > td:has(> .status-cell){position:sticky;right:0;z-index:1;box-shadow:-1px 0 0 var(--line)}
 }
-.timesheet-grid .line-row-end > td{padding-bottom:5px}
+:is(.timesheet-grid,.crew-grid) .line-row-end > td{padding-bottom:5px}
 /* The name, totals and Status cells span both lines, so they end the block. */
-.timesheet-grid .line-row > td[rowspan="2"]{border-bottom:3px solid var(--gold-dark)}
-.timesheet-grid td.c-line{color:var(--muted);font-size:11px;text-align:center;padding-left:2px;padding-right:2px}
-.timesheet-grid .meal-select{min-width:58px !important;width:58px}
-.timesheet-grid .name-cell{min-width:170px}
-.timesheet-grid .name-row{display:flex;gap:6px;align-items:flex-start}
-.timesheet-grid .name-tools{display:flex;flex-direction:column;align-items:center;gap:4px;padding-top:4px}
-.timesheet-grid .name-actions{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-top:3px}
-.timesheet-grid .time-cell{display:inline-flex;align-items:center;gap:2px;white-space:nowrap}
-.timesheet-grid .time-cell sup{font-size:9px;font-weight:700;color:#9a3412}
-.timesheet-grid .time-blocked{opacity:.45}
-.timesheet-grid .line-locked > td{opacity:.88}
-.timesheet-grid .line-highlight > tr > td{background:#fff3b0 !important}
-.timesheet-grid .cell-pick{
+:is(.timesheet-grid,.crew-grid) .line-row > td[rowspan="2"]{border-bottom:3px solid var(--gold-dark)}
+:is(.timesheet-grid,.crew-grid) td.c-line{color:var(--muted);font-size:11px;text-align:center;padding-left:2px;padding-right:2px}
+:is(.timesheet-grid,.crew-grid) .meal-select{min-width:58px !important;width:58px}
+:is(.timesheet-grid,.crew-grid) .name-cell{min-width:170px}
+:is(.timesheet-grid,.crew-grid) .name-row{display:flex;gap:6px;align-items:flex-start}
+:is(.timesheet-grid,.crew-grid) .name-tools{display:flex;flex-direction:column;align-items:center;gap:4px;padding-top:4px}
+:is(.timesheet-grid,.crew-grid) .name-actions{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin-top:3px}
+:is(.timesheet-grid,.crew-grid) .time-cell{display:inline-flex;align-items:center;gap:2px;white-space:nowrap}
+:is(.timesheet-grid,.crew-grid) .time-cell sup{font-size:9px;font-weight:700;color:#9a3412}
+:is(.timesheet-grid,.crew-grid) .time-blocked{opacity:.45}
+:is(.timesheet-grid,.crew-grid) .line-locked > td{opacity:.88}
+:is(.timesheet-grid,.crew-grid) .line-highlight > tr > td{background:#fff3b0 !important}
+:is(.timesheet-grid,.crew-grid) .cell-pick{
   display:block;width:100%;min-width:80px;max-width:150px;padding:4px 6px;
   border:1px solid var(--line);border-radius:6px;background:#fff;color:var(--ink);
   font-size:12px;font-weight:400;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
-.timesheet-grid .cell-pick:disabled{cursor:default;background:transparent;border-color:transparent}
-.timesheet-grid .cell-pick.is-following{color:#9a9184;background:transparent;border-style:dashed}
-.timesheet-grid .cell-pick.is-missing{background:#fff4d6;border-color:#e0c070;color:var(--ink)}
-.timesheet-grid .icon-btn,.timesheet-grid .drag-handle{
+:is(.timesheet-grid,.crew-grid) .cell-pick:disabled{cursor:default;background:transparent;border-color:transparent}
+:is(.timesheet-grid,.crew-grid) .cell-pick.is-following{color:#9a9184;background:transparent;border-style:dashed}
+:is(.timesheet-grid,.crew-grid) .cell-pick.is-missing{background:#fff4d6;border-color:#e0c070;color:var(--ink)}
+:is(.timesheet-grid,.crew-grid) .icon-btn,:is(.timesheet-grid,.crew-grid) .drag-handle{
   padding:0 4px;border:1px solid transparent;border-radius:6px;background:transparent;
   color:var(--muted);font-size:13px;line-height:18px;font-weight:400;
 }
-.timesheet-grid .icon-btn:hover:not(:disabled),.timesheet-grid .drag-handle:hover:not(:disabled){background:#fff;border-color:var(--line)}
-.timesheet-grid .icon-btn:disabled,.timesheet-grid .drag-handle:disabled{opacity:.3;cursor:default}
-.timesheet-grid .drag-handle{cursor:grab;font-size:17px;touch-action:none}
-.timesheet-grid tbody.is-dragging{opacity:.45}
-.timesheet-grid tbody.is-dragging .drag-handle{cursor:grabbing}
-.timesheet-grid tbody.drop-before > tr:first-child > td{box-shadow:inset 0 3px 0 var(--blue)}
-.timesheet-grid tbody.drop-after > tr:last-child > td,
-.timesheet-grid tbody.drop-after > tr:first-child > td[rowspan="2"]{box-shadow:inset 0 -3px 0 var(--blue)}
-.timesheet-grid .status-cell{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:126px}
-.timesheet-grid .status-cell .badge{font-size:11px;padding:2px 8px}
-.timesheet-grid .status-cell button{font-size:11px;padding:2px 8px}
-.timesheet-grid .status-cell .exempt{display:flex;align-items:center;gap:4px;font-size:11px;color:#666;white-space:nowrap;cursor:pointer}
+:is(.timesheet-grid,.crew-grid) .icon-btn:hover:not(:disabled),:is(.timesheet-grid,.crew-grid) .drag-handle:hover:not(:disabled){background:#fff;border-color:var(--line)}
+:is(.timesheet-grid,.crew-grid) .icon-btn:disabled,:is(.timesheet-grid,.crew-grid) .drag-handle:disabled{opacity:.3;cursor:default}
+:is(.timesheet-grid,.crew-grid) .drag-handle{cursor:grab;font-size:17px;touch-action:none}
+:is(.timesheet-grid,.crew-grid) tbody.is-dragging{opacity:.45}
+:is(.timesheet-grid,.crew-grid) tbody.is-dragging .drag-handle{cursor:grabbing}
+:is(.timesheet-grid,.crew-grid) tbody.drop-before > tr:first-child > td{box-shadow:inset 0 3px 0 var(--blue)}
+:is(.timesheet-grid,.crew-grid) tbody.drop-after > tr:last-child > td,
+:is(.timesheet-grid,.crew-grid) tbody.drop-after > tr:first-child > td[rowspan="2"]{box-shadow:inset 0 -3px 0 var(--blue)}
+:is(.timesheet-grid,.crew-grid) .status-cell{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:126px}
+:is(.timesheet-grid,.crew-grid) .status-cell .badge{font-size:11px;padding:2px 8px}
+:is(.timesheet-grid,.crew-grid) .status-cell button{font-size:11px;padding:2px 8px}
+:is(.timesheet-grid,.crew-grid) .status-cell .exempt{display:flex;align-items:center;gap:4px;font-size:11px;color:#666;white-space:nowrap;cursor:pointer}
+
+/* Assigned Crew (#125/#126): the same two-line grid as Timekeeping, inside the
+   job page, so it scrolls sideways in its own box. */
+.crew-grid-wrap{overflow-x:auto}
+.crew-grid .notes-input{min-width:140px}
+.crew-grid .check-cell{text-align:center}
+.crew-grid .check-cell input{width:auto;margin:0}
 
 /* Timesheet PDF header: small logo on the left, prominent event name to its right.
    Flexbox (not grid) so a narrow viewport can't collapse it into a stack. */

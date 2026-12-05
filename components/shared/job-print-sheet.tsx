@@ -9,6 +9,8 @@ import { useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { loadJobRequestDays, loadCrewNeedsForRequest } from "@/lib/storage/job-request-days";
 import { loadAssignmentsForRequest } from "@/lib/storage/job-request-assignments";
+import { orderCrew, pairCrew } from "@/lib/timekeeping/crew-day";
+import { entriesOf } from "@/lib/timekeeping/person-day";
 import { formatClock, formatClockRange } from "@/lib/time-utils";
 import type {
   JobRequest,
@@ -171,8 +173,9 @@ export function JobPrintSheet({ form }: { form: JobRequest }) {
           <div className="jps-empty">No days defined yet.</div>
         ) : (
           days.map((d) => {
-            const dayAsg = assignments.filter((a) => a.jobRequestDayId === d.id);
-            const confirmedCount = dayAsg.filter((a) => a.confirmed).length;
+            // One per person per day; a second role shows under the first (#126).
+            const dayAsg = pairCrew(orderCrew(assignments.filter((a) => a.jobRequestDayId === d.id)));
+            const confirmedCount = dayAsg.filter((p) => p.main.confirmed).length;
             return (
               <div key={d.id} className="jps-day">
                 <div className="jps-day-header">
@@ -195,13 +198,14 @@ export function JobPrintSheet({ form }: { form: JobRequest }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {dayAsg.map((a) => {
+                      {dayAsg.map((p) => {
+                        const a = p.main;
                         const emp = a.employeeKey ? employeesByKey.get(a.employeeKey) : null;
                         return (
                           <tr key={a.id}>
                             <td>{emp?.fullName || <em>(unassigned)</em>}</td>
-                            <td>{positionsById.get(a.positionId || "")?.name || "—"}</td>
-                            <td>{specialtiesById.get(a.specialtyId || "")?.name || "—"}</td>
+                            <td>{entriesOf(p).map((r) => <div key={r.id}>{positionsById.get(r.positionId || "")?.name || "—"}</div>)}</td>
+                            <td>{entriesOf(p).map((r) => <div key={r.id}>{specialtiesById.get(r.specialtyId || "")?.name || "—"}</div>)}</td>
                             <td>{a.confirmed ? "✓" : "—"}</td>
                             <td>{a.notes || ""}</td>
                           </tr>

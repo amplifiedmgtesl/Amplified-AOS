@@ -120,8 +120,8 @@ export function editCrewPlanned(d: CrewDay, patch: PlannedPatch): CrewDay {
     : { main: { ...d.main, ...one, ...two }, linked: null };
 }
 
-/** The person or the day goes on both rows; Confirmed, Notes and Reminder
- *  Sent belong to the person and stay on the main row. */
+/** The person, the day and Confirmed go on both rows (every count of
+ *  confirmed seats reads the rows); Notes and Reminder Sent stay on the main row. */
 export function editCrewShared(
   d: CrewDay,
   patch: Partial<Pick<JobRequestAssignment, "employeeKey" | "jobRequestDayId" | "confirmed" | "notes" | "reminderSent">>,
@@ -129,6 +129,7 @@ export function editCrewShared(
   const both: Partial<JobRequestAssignment> = {};
   if ("employeeKey" in patch) both.employeeKey = patch.employeeKey;
   if ("jobRequestDayId" in patch) both.jobRequestDayId = patch.jobRequestDayId;
+  if ("confirmed" in patch) both.confirmed = patch.confirmed;
   return {
     main: { ...d.main, ...patch },
     linked: d.linked ? { ...d.linked, ...both } : null,
@@ -206,4 +207,49 @@ export function copyCrewDays(
     if (d.linked) rows.push(blank(d.linked, newId(n++), mainId));
   }
   return { rows, alreadyThere };
+}
+
+/** Replace one person's day inside the list, keeping its place. A linked row
+ *  the edit folded away drops out with the old day. */
+export function replaceCrewDay(rows: JobRequestAssignment[], mainId: string, next: CrewDay): JobRequestAssignment[] {
+  return flattenCrew(pairCrew(rows).map((d) => (d.main.id === mainId ? next : d)));
+}
+
+/** Rows in display order: by sort_order, stable. */
+export function orderCrew(rows: JobRequestAssignment[]): JobRequestAssignment[] {
+  return rows.map((r, i) => ({ r, i })).sort((x, y) => x.r.sortOrder - y.r.sortOrder || x.i - y.i).map((x) => x.r);
+}
+
+// ─── Crew assignments seen from the timesheet ────────────────────────────────
+
+type SlotLike = {
+  assignmentId: string; linkedToId: string | null;
+  employeeKey: string | null; eventDate: string; shiftId: string | null;
+  plannedIn2?: string | null; plannedOut2?: string | null;
+};
+
+/** The job's crew per person per day, keyed `employeeKey|date` (the same key
+ *  as personDayKey). The first main row wins if a person was exempted with two. */
+export function crewByPersonDay<T extends SlotLike>(slots: T[]): Map<string, Paired<T>> {
+  const out = new Map<string, Paired<T>>();
+  const paired = pairEntries(slots.map((s) => ({ ...s, id: s.assignmentId }))) as unknown as Paired<T & { id: string }>[];
+  for (const d of paired) {
+    if (!d.main.employeeKey || !d.main.eventDate) continue;
+    const key = `${d.main.employeeKey}|${d.main.eventDate}`;
+    if (!out.has(key)) out.set(key, d);
+  }
+  return out;
+}
+
+/** One planned record for the person's day: pair 1 from the main row, pair 2
+ *  from the linked row when there is one (it plans its own In/Out 2). */
+export function crewDayPlan<T extends { plannedIn2?: string | null; plannedOut2?: string | null }>(d: Paired<T>): T {
+  return d.linked ? { ...d.main, plannedIn2: d.linked.plannedIn2, plannedOut2: d.linked.plannedOut2 } : d.main;
+}
+
+/** The assignment behind one stored timesheet row: the line with its shift,
+ *  else the main line. */
+export function crewSlotForRow<T extends SlotLike>(d: Paired<T> | undefined, shiftId: string | null | undefined): T | null {
+  if (!d) return null;
+  return entriesOf(d).find((s) => (s.shiftId || null) === (shiftId || null)) ?? d.main;
 }

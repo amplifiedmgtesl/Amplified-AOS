@@ -19,6 +19,8 @@ import { Fragment, useEffect, useState } from "react";
 import { supabase } from "@/lib/supabase/client";
 import { loadJobRequestDays } from "@/lib/storage/job-request-days";
 import { loadAssignmentsForRequest } from "@/lib/storage/job-request-assignments";
+import { crewDayPlan, orderCrew, pairCrew } from "@/lib/timekeeping/crew-day";
+import { entriesOf } from "@/lib/timekeeping/person-day";
 import { loadShifts } from "@/lib/storage/job-request-shifts";
 import { formatClock } from "@/lib/time-utils";
 import {
@@ -146,19 +148,19 @@ export function CrewSignInSheet({
         <div className="csis-empty">No days defined for this job yet.</div>
       ) : (
         days.filter((d) => dayFilter === "all" || d.eventDate === dayFilter).map((d) => {
+          // One per person per day: a second role is their line 2 (#126),
+          // signed for in block 2.
           const dayAsg = sortForPrint(
-            assignments
-              .filter((a) => a.jobRequestDayId === d.id)
-              .filter((a) => includeUnassigned || (a.employeeKey && a.confirmed))
-              .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)),
+            pairCrew(orderCrew(assignments.filter((a) => a.jobRequestDayId === d.id)))
+              .filter(({ main: a }) => includeUnassigned || (a.employeeKey && a.confirmed)),
             sort,
-            (a) => ({
+            ({ main: a }) => ({
               ...splitFullName(a.employeeKey ? employeesByKey.get(a.employeeKey)?.fullName : ""),
               position: positionsById.get(a.positionId || "")?.name || "",
               specialty: specialtiesById.get(a.specialtyId || "")?.name || "",
             }),
           );
-          const showKey = dayAsg.some((a) => anyOverride(plannedRanges(a, d)));
+          const showKey = dayAsg.some((p) => anyOverride(plannedRanges(crewDayPlan(p), d)));
           // #84: no leading "·" when there is no call time.
           const meta = [
             d.callTime ? `Call ${formatClock(d.callTime)}` : "",
@@ -204,10 +206,14 @@ export function CrewSignInSheet({
                       <th>Time IN 2</th><th>Time OUT 2</th><th>Meal 2</th>
                     </tr>
                   </thead>
-                    {dayAsg.map((a) => {
+                    {dayAsg.map((p) => {
+                      const a = p.main;
                       const emp = a.employeeKey ? employeesByKey.get(a.employeeKey) : null;
-                      const pos = positionsById.get(a.positionId || "")?.name || "\u2014";
-                      const spc = specialtiesById.get(a.specialtyId || "")?.name || "";
+                      const role = (r: JobRequestAssignment) => {
+                        const pos = positionsById.get(r.positionId || "")?.name || "\u2014";
+                        const spc = specialtiesById.get(r.specialtyId || "")?.name || "";
+                        return spc ? pos + " \u00b7 " + spc : pos;
+                      };
                       return (
                         // Two rows per person, exactly as the printed timesheet
                         // does it: identity above, capture below. Their own
@@ -218,9 +224,9 @@ export function CrewSignInSheet({
                               {emp?.fullName || <span className="csis-unfilled">{UNASSIGNED_LABEL}</span>}
                               {!a.confirmed && <span className="csis-unconfirmed"> — unconfirmed</span>}
                             </td>
-                            <td colSpan={2}>{spc ? pos + " \u00b7 " + spc : pos}</td>
-                            <td colSpan={1}>{anyShift && a.shiftId ? (shiftsById.get(a.shiftId)?.label || "") : ""}</td>
-                            <td colSpan={3}><PrintTimeRanges ranges={plannedRanges(a, d)} /></td>
+                            <td colSpan={2}>{entriesOf(p).map((r) => role(r)).join(" / ")}</td>
+                            <td colSpan={1}>{anyShift ? entriesOf(p).map((r) => (r.shiftId ? (shiftsById.get(r.shiftId)?.label || "") : "")).filter(Boolean).join(" / ") : ""}</td>
+                            <td colSpan={3}><PrintTimeRanges ranges={plannedRanges(crewDayPlan(p), d)} /></td>
                           </tr>
                           <tr className="csis-capture">
                             <td className="csis-sig"></td>

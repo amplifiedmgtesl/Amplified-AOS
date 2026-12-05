@@ -3,7 +3,7 @@ import type { TimeEntry } from "@/lib/store/types";
 import { blankTimeEntry, computeTimeEntry } from "@/lib/store/timekeeping";
 import {
   copyDays, dayHours, dayLocked, dayStatus, dayTimes, editRole, editShared, editTimes, entriesOf,
-  findPersonOnDay, flattenDays, mergePlannedSlots, movePerson, pairEntries, replaceDay, sameRole,
+  findPersonOnDay, flattenDays, movePerson, pairEntries, replaceDay, sameRole,
   workedEntries, type EditContext, type PersonDay,
 } from "@/lib/timekeeping/person-day";
 
@@ -206,27 +206,5 @@ describe("order", () => {
   });
   it("replaceDay keeps the place", () => {
     expect(ids(replaceDay(rows, "b", single(row("b", { lastName: "Y" }))))).toEqual(["a", "b", "c", "z"]);
-  });
-});
-
-describe("mergePlannedSlots", () => {
-  const day = { startTime: "08:00", endTime: "17:00", startTime2: null, endTime2: null };
-  const none = { plannedIn1: null, plannedOut1: null, plannedIn2: null, plannedOut2: null };
-  it("takes block 2 from the second shift's own times", () => {
-    const r = mergePlannedSlots({ ...day, ...none }, { ...day, ...none, plannedIn1: "22:00", plannedOut1: "02:00" })!;
-    expect([r.startTime, r.plannedIn2, r.plannedOut2]).toEqual(["08:00", "22:00", "02:00"]);
-  });
-  it("never schedules the day's first block twice", () => {
-    const r = mergePlannedSlots({ ...day, ...none }, { ...day, ...none })!;
-    expect([r.plannedIn2, r.startTime2]).toEqual([null, null]);
-  });
-  it("uses the one assignment when both lines share it", () => {
-    const s = { ...day, ...none, plannedIn2: "18:00" };
-    expect(mergePlannedSlots(s, s)).toBe(s);
-    expect(mergePlannedSlots(s, null)).toBe(s);
-  });
-  it("plans nothing on line 1 when only line 2's shift was planned", () => {
-    const r = mergePlannedSlots(null, { ...day, ...none, plannedIn1: "22:00", plannedOut1: "02:00" })!;
-    expect([r.plannedIn1, r.startTime, r.plannedIn2]).toEqual([null, null, "22:00"]);
   });
 });

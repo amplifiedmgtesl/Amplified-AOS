@@ -324,35 +324,3 @@ export function movePerson(rows: TimeEntry[], mainId: string, beforeId: string |
   days.splice(to, 0, moved);
   return flattenDays(days);
 }
-
-// ─── Planned times ───────────────────────────────────────────────────────────
-
-type Slot = {
-  startTime: string | null; endTime: string | null; startTime2: string | null; endTime2: string | null;
-  plannedIn1: string | null; plannedOut1: string | null; plannedIn2: string | null; plannedOut2: string | null;
-};
-
-/**
- * Planned times for someone on two shifts, as one slot: block 1 from the first
- * shift's assignment, block 2 from the second's.
- *
- * Both assignments carry the SAME day window, so the second one's own times win
- * and otherwise it gets only the day's second block. Falling back to the first
- * block would schedule (and copy) the same hours twice.
- */
-export function mergePlannedSlots<T extends Slot>(one: T | null, two: T | null): T | null {
-  // One assignment behind both lines (same shift), or no plan for line 2's
-  // shift: the assignment already says what block 1 and block 2 are.
-  if (!two || one === two) return one;
-  // Only line 2's shift was planned: nothing is expected on line 1.
-  if (!one) return {
-    ...two,
-    plannedIn1: null, plannedOut1: null, startTime: null, endTime: null,
-    plannedIn2: two.plannedIn1 || two.plannedIn2, plannedOut2: two.plannedOut1 || two.plannedOut2,
-  };
-  return {
-    ...one,
-    plannedIn2: two.plannedIn1 || two.plannedIn2, plannedOut2: two.plannedOut1 || two.plannedOut2,
-    startTime2: two.startTime2, endTime2: two.endTime2,
-  };
-}

@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PayrollReadinessFlag } from "./payroll-readiness-flag";
 import { supabase } from "@/lib/supabase/client";
 import {
@@ -9,8 +9,9 @@ import {
 } from "@/lib/storage/job-request-days";
 import {
   loadAssignmentsForRequest,
-  upsertAssignment,
   deleteAssignment,
+  savePersonDayAssignments,
+  saveAssignmentOrder,
 } from "@/lib/storage/job-request-assignments";
 import { loadShifts } from "@/lib/storage/job-request-shifts";
 import type {
@@ -21,7 +22,16 @@ import type {
   Position,
   Specialty,
 } from "@/lib/store/types";
-import { LazyEmployeePicker } from "./employee-picker";
+import { LazyEmployeePicker, type PickerEmployee } from "./employee-picker";
+import { LazyPick } from "./lazy-pick";
+import { startRowDrag } from "@/lib/timekeeping/row-drag";
+import { entriesOf } from "@/lib/timekeeping/person-day";
+import {
+  copyCrewDays, editCrewPlanned, editCrewRole, editCrewShared, findCrewOnDay,
+  moveCrewPerson, orderCrew, pairCrew, renumberCrew, replaceCrewDay,
+  type CrewDay, type CrewEditResult, type CrewRolePatch, type PlannedPatch,
+} from "@/lib/timekeeping/crew-day";
+import { PRINT_SORT_LABEL, sortForPrint, type PrintSort } from "@/lib/jobs/print-format";
 import { EqualizerLoader } from "./equalizer-loader";
 import { buildRosterWorkbookBlob, loadActiveEmployeeRows } from "@/lib/storage/crew-roster-export";
 import {
@@ -134,6 +144,34 @@ function newAssignmentId(): string {
   return `jra-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+// Same choices as Timekeeping (#124): "My order" is the dragged order, saved
+// for everyone; the others only change what is on screen. Remembered per device.
+type CrewSort = "mine" | PrintSort;
+const CREW_SORT_KEY = "aos.crew.sort";
+const CREW_SORT_LABEL: Record<CrewSort, string> = { mine: "My order", ...PRINT_SORT_LABEL };
+const parseCrewSort = (v: string | null): CrewSort => (v === "last" || v === "first" || v === "position" ? v : "mine");
+
+type Name = { firstName: string; lastName: string };
+const nameText = (n: Name | undefined) => (n ? `${n.firstName} ${n.lastName}`.trim() : "");
+
+/** Names for the people on the job, for find and sort (the rows carry only the key). */
+async function loadNames(keys: string[]): Promise<Map<string, Name>> {
+  const out = new Map<string, Name>();
+  for (let i = 0; i < keys.length; i += 300) {
+    const { data, error } = await supabase.from("employees")
+      .select("employee_key, first_name, last_name, full_name").in("employee_key", keys.slice(i, i + 300));
+    if (error) throw error;
+    for (const r of (data ?? []) as any[]) {
+      const parts = String(r.full_name ?? "").trim().split(/\s+/);
+      out.set(r.employee_key, {
+        firstName: r.first_name || parts[0] || "",
+        lastName: r.last_name || parts.slice(1).join(" ") || "",
+      });
+    }
+  }
+  return out;
+}
+
 export function JobRequestCrewSection({
   jobRequestId,
   disabled = false,
@@ -148,7 +186,10 @@ export function JobRequestCrewSection({
   onChanged?: () => void;
 }) {
   const [days, setDays] = useState<JobRequestDay[]>([]);
-  const [assignmentsByDay, setAssignmentsByDay] = useState<Record<string, JobRequestAssignment[]>>({});
+  // Every assignment on the job, all days. A person's day = a main row plus, when
+  // line 2 is a different role, a linked row (#125/#126).
+  const [rows, setRows] = useState<JobRequestAssignment[]>([]);
+  const [names, setNames] = useState<Map<string, Name>>(new Map());
   const [shifts, setShifts] = useState<JobRequestShift[]>([]);
   const [positions, setPositions] = useState<Position[]>([]);
   const [specialties, setSpecialties] = useState<Specialty[]>([]);
@@ -192,9 +233,9 @@ export function JobRequestCrewSection({
     });
   }, []);
 
-  async function reload() {
-    if (!jobRequestId) { setDays([]); setAssignmentsByDay({}); setCrewNeedsByDay({}); setShifts([]); setLoading(false); return; }
-    setLoading(true);
+  async function reload(keepOpen = false) {
+    if (!jobRequestId) { setDays([]); setRows([]); setCrewNeedsByDay({}); setShifts([]); setLoading(false); return; }
+    if (!keepOpen) setLoading(true);
     try {
       const ds = await loadJobRequestDays(jobRequestId);
       setDays(ds);
@@ -204,13 +245,8 @@ export function JobRequestCrewSection({
         loadShifts(jobRequestId),
       ]);
       setShifts(shiftList);
-      const grouped: Record<string, JobRequestAssignment[]> = {};
-      for (const d of ds) grouped[d.id] = [];
-      for (const a of allAsg) {
-        if (!grouped[a.jobRequestDayId]) grouped[a.jobRequestDayId] = [];
-        grouped[a.jobRequestDayId].push(a);
-      }
-      setAssignmentsByDay(grouped);
+      setRows(allAsg);
+      setNames(await loadNames(Array.from(new Set(allAsg.map((a) => a.employeeKey).filter(Boolean) as string[]))));
 
       const groupedNeeds: Record<string, JobRequestCrewNeed[]> = {};
       for (const d of ds) groupedNeeds[d.id] = [];
@@ -220,7 +256,7 @@ export function JobRequestCrewSection({
       }
       setCrewNeedsByDay(groupedNeeds);
 
-      setExpandedIds(ds.length <= 1 ? new Set(ds.map((d) => d.id)) : new Set());
+      if (!keepOpen) setExpandedIds(ds.length <= 1 ? new Set(ds.map((d) => d.id)) : new Set());
     } catch (err: any) {
       setMsg({ text: `Load failed: ${err?.message ?? err}`, ok: false });
     } finally {
@@ -257,69 +293,133 @@ export function JobRequestCrewSection({
   function expandAll()   { setExpandedIds(new Set(days.map((d) => d.id))); }
   function collapseAll() { setExpandedIds(new Set()); }
 
-  // #72: after Add, take the user to the row — it usually lands off-screen,
-  // which made the button look like it did nothing (and invited a second click).
-  const [focusAssignmentId, setFocusAssignmentId] = useState<string | null>(null);
+  // ─── People, filter, sort ────────────────────────────────────────────────
+  const ordered = useMemo(() => orderCrew(rows), [rows]);
+  const peopleByDay = useMemo(() => {
+    const m = new Map<string, CrewDay[]>();
+    for (const d of pairCrew(ordered)) {
+      const list = m.get(d.main.jobRequestDayId) ?? [];
+      list.push(d);
+      m.set(d.main.jobRequestDayId, list);
+    }
+    return m;
+  }, [ordered]);
+  const positionNameById = useMemo(() => new Map(positions.map((p) => [p.id, p.name])), [positions]);
+  const specialtyNameById = useMemo(() => new Map(specialties.map((sp) => [sp.id, sp.name])), [specialties]);
+  const shiftLabelById = useMemo(() => new Map(shifts.map((sh) => [sh.id, sh.label])), [shifts]);
+  const positionsInUse = useMemo(() => {
+    const ids = new Set(rows.map((r) => r.positionId).filter(Boolean) as string[]);
+    return positions.filter((p) => ids.has(p.id));
+  }, [rows, positions]);
+
+  const [nameFilter, setNameFilter] = useState("");
+  const [positionFilter, setPositionFilter] = useState("");
+  const [crewSort, setCrewSort] = useState<CrewSort>("mine");
   useEffect(() => {
-    if (!focusAssignmentId) return;
-    const row = document.querySelector<HTMLElement>(`[data-assignment-id="${focusAssignmentId}"]`);
-    if (!row) return;
-    row.scrollIntoView({ behavior: "smooth", block: "center" });
-    // Highlight rather than focus: at rest the employee cell is a click-to-open
-    // tile, so the first focusable input in the row is the Confirmed checkbox —
-    // focusing that would let a stray Space tick it.
-    row.style.transition = "background-color 0.3s";
-    row.style.backgroundColor = "#fff3c4";
-    setTimeout(() => { row.style.backgroundColor = ""; }, 1600);
-    setFocusAssignmentId(null);
-  }, [focusAssignmentId, assignmentsByDay]);
+    try { setCrewSort(parseCrewSort(localStorage.getItem(CREW_SORT_KEY))); } catch { /* storage unavailable */ }
+  }, []);
+  function changeCrewSort(next: CrewSort) {
+    setCrewSort(next);
+    try { localStorage.setItem(CREW_SORT_KEY, next); } catch { /* storage unavailable */ }
+  }
+  useEffect(() => { setNameFilter(""); setPositionFilter(""); }, [jobRequestId]);
+  const filterOn = !!(nameFilter.trim() || positionFilter);
+  const canReorder = crewSort === "mine" && !filterOn && !disabled;
+  const personName = (d: CrewDay) => nameText(names.get(d.main.employeeKey ?? ""));
+  function visibleFor(dayId: string): CrewDay[] {
+    const all = peopleByDay.get(dayId) ?? [];
+    const words = nameFilter.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const shown = !filterOn ? all : all.filter((d) =>
+      words.every((w) => personName(d).toLowerCase().includes(w))
+      && (!positionFilter || entriesOf(d).some((r) => r.positionId === positionFilter)));
+    return crewSort === "mine" ? shown : sortForPrint(shown, crewSort, (d) => ({
+      ...(names.get(d.main.employeeKey ?? "") ?? { firstName: "", lastName: "" }),
+      position: positionNameById.get(d.main.positionId || "") ?? "",
+      specialty: specialtyNameById.get(d.main.specialtyId || "") ?? "",
+    }));
+  }
+
+  /** Open the person's day, clear the filter, and scroll to them. */
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  function revealPerson(d: CrewDay) {
+    setNameFilter(""); setPositionFilter("");
+    setExpandedIds((prev) => new Set(prev).add(d.main.jobRequestDayId));
+    setHighlightId(d.main.id);
+    window.setTimeout(() => {
+      document.querySelector(`tbody[data-person="${CSS.escape(d.main.id)}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    }, 150);
+    window.setTimeout(() => setHighlightId((cur) => (cur === d.main.id ? null : cur)), 2500);
+  }
+
+  // ─── Saving ──────────────────────────────────────────────────────────────
+  /** Show the edit at once, then save the person's row(s). On a refusal the
+   *  job is reloaded so the screen shows what is really stored. */
+  async function saveDay(mainId: string, { day, removedId }: CrewEditResult) {
+    setRows((cur) => replaceCrewDay(cur, mainId, day));
+    try {
+      await savePersonDayAssignments(entriesOf(day), removedId);
+      onChanged?.();
+    } catch (err: any) {
+      flash(`Save failed: ${err?.message ?? err}`, false);
+      void reload(true);
+    }
+  }
+  const newIdCtx = { newId: newAssignmentId };
+  const setRole = (d: CrewDay, line: 1 | 2, patch: CrewRolePatch) => saveDay(d.main.id, editCrewRole(d, line, patch, newIdCtx));
+  const setPlanned = (d: CrewDay, patch: PlannedPatch) => saveDay(d.main.id, { day: editCrewPlanned(d, patch), removedId: null });
+  const setShared = (d: CrewDay, patch: Parameters<typeof editCrewShared>[1]) =>
+    saveDay(d.main.id, { day: editCrewShared(d, patch), removedId: null });
+
+  const nextOrder = (dayId: string) =>
+    rows.filter((r) => r.jobRequestDayId === dayId).reduce((n, r) => Math.max(n, r.sortOrder + 1), 0);
+
+  function changePerson(d: CrewDay, emp: PickerEmployee) {
+    // One entry per person per day: a second role goes on line 2.
+    const clash = findCrewOnDay(rows, emp.employeeKey, d.main.jobRequestDayId, d.main.id);
+    if (clash) {
+      alert(`${emp.fullName} is already on this day. Use line 2 for a second position or shift.`);
+      revealPerson(clash);
+      return;
+    }
+    setNames((cur) => new Map(cur).set(emp.employeeKey, {
+      firstName: emp.firstName || emp.fullName.split(" ")[0] || "",
+      lastName: emp.lastName || emp.fullName.split(" ").slice(1).join(" ") || "",
+    }));
+    void setShared(d, { employeeKey: emp.employeeKey });
+  }
 
   async function addAssignment(dayId: string) {
-    const existing = assignmentsByDay[dayId] ?? [];
     // #72: reuse an untouched blank row on this day instead of stacking another.
-    const blank = existing.find((a) =>
-      !a.employeeKey && !a.positionId && !a.specialtyId && !a.shiftId && !a.notes && !hasOverride(a));
-    if (blank) { setFocusAssignmentId(blank.id); return; }
+    const blank = rows.find((a) => a.jobRequestDayId === dayId && !a.linkedToId
+      && !a.employeeKey && !a.positionId && !a.specialtyId && !a.notes && !hasOverride(a)
+      && (!a.shiftId || shifts.length === 1));
+    if (blank) { revealPerson({ main: blank, linked: null }); return; }
     const next: JobRequestAssignment = {
       id: newAssignmentId(),
       jobRequestDayId: dayId,
       confirmed: false,
-      sortOrder: existing.length,
+      sortOrder: nextOrder(dayId),
       // #106: a single-shift job fills its one shift in — the Shift column is
       // hidden below 2 shifts, so there is nothing to pick.
       shiftId: shifts.length === 1 ? shifts[0].id : undefined,
     };
     try {
-      const persisted = await upsertAssignment(next);
-      setAssignmentsByDay((cur) => ({ ...cur, [dayId]: [...(cur[dayId] ?? []), persisted] }));
-      setFocusAssignmentId(persisted.id);
+      await savePersonDayAssignments([next]);
+      setRows((cur) => [...cur, next]);
+      setExpandedIds((prev) => new Set(prev).add(dayId));
+      setNameFilter(""); setPositionFilter("");
+      revealPerson({ main: next, linked: null });
       onChanged?.();
     } catch (err: any) {
       flash(`Add failed: ${err?.message ?? err}`, false);
     }
   }
 
-  async function patchAssignment(dayId: string, a: JobRequestAssignment, patch: Partial<JobRequestAssignment>) {
-    const next = { ...a, ...patch };
-    setAssignmentsByDay((cur) => ({
-      ...cur,
-      [dayId]: (cur[dayId] ?? []).map((x) => (x.id === a.id ? next : x)),
-    }));
+  async function removePerson(d: CrewDay) {
+    const ids = new Set(entriesOf(d).map((r) => r.id));
     try {
-      await upsertAssignment(next);
-      onChanged?.();
-    } catch (err: any) {
-      flash(`Save failed: ${err?.message ?? err}`, false);
-    }
-  }
-
-  async function removeAssignment(dayId: string, a: JobRequestAssignment) {
-    try {
-      await deleteAssignment(a.id);
-      setAssignmentsByDay((cur) => ({
-        ...cur,
-        [dayId]: (cur[dayId] ?? []).filter((x) => x.id !== a.id),
-      }));
+      await deleteAssignment(d.main.id);   // the linked row goes with it
+      setRows((cur) => cur.filter((x) => !ids.has(x.id)));
       onChanged?.();
     } catch (err: any) {
       flash(`Delete failed: ${err?.message ?? err}`, false);
@@ -327,30 +427,58 @@ export function JobRequestCrewSection({
   }
 
   async function copyFromPreviousDay(dayId: string, prevDayId: string) {
-    const prev = assignmentsByDay[prevDayId] ?? [];
+    const prev = peopleByDay.get(prevDayId) ?? [];
     if (prev.length === 0) { flash("Previous day has no assignments to copy.", false); return; }
-    if (!confirm(`Copy ${prev.length} crew assignment(s) from the previous day?`)) return;
+    if (!confirm(`Copy ${prev.length} crew member(s) from the previous day?`)) return;
+    const { rows: created, alreadyThere } = copyCrewDays(prev, rows, dayId, () => newAssignmentId(), nextOrder(dayId));
     try {
-      const created: JobRequestAssignment[] = [];
-      for (const a of prev) {
-        const copy: JobRequestAssignment = {
-          ...a,
-          id: newAssignmentId(),
-          jobRequestDayId: dayId,
-          confirmed: false,
-          sortOrder: created.length,
-          // Own times come from that day's roster sheet; the new day uses its own.
-          plannedIn1: undefined, plannedOut1: undefined,
-          plannedIn2: undefined, plannedOut2: undefined,
-        };
-        created.push(await upsertAssignment(copy));
-      }
-      setAssignmentsByDay((cur) => ({ ...cur, [dayId]: [...(cur[dayId] ?? []), ...created] }));
-      flash(`Copied ${created.length} assignment(s).`);
+      if (created.length) await savePersonDayAssignments(created);
+      setRows((cur) => [...cur, ...created]);
+      const people = created.filter((r) => !r.linkedToId).length;
+      flash(`Copied ${people} crew member(s).` + (alreadyThere.length
+        ? ` Already on this day: ${alreadyThere.map((d) => personName(d) || "(no name)").join(", ")}.` : ""));
       onChanged?.();
     } catch (err: any) {
       flash(`Copy failed: ${err?.message ?? err}`, false);
+      void reload(true);
     }
+  }
+
+  // Move someone, both lines, to another day of the job.
+  const [moveModal, setMoveModal] = useState<null | { mainId: string; dayId: string }>(null);
+  function moveToDay() {
+    if (!moveModal) return;
+    const d = pairCrew(rows).find((x) => x.main.id === moveModal.mainId);
+    if (!d || !moveModal.dayId || moveModal.dayId === d.main.jobRequestDayId) { setMoveModal(null); return; }
+    const clash = findCrewOnDay(rows, d.main.employeeKey, moveModal.dayId, d.main.id);
+    if (clash) { alert(`${personName(d) || "This person"} is already on that day.`); return; }
+    const order = nextOrder(moveModal.dayId);
+    const moved = editCrewShared(d, { jobRequestDayId: moveModal.dayId });
+    const day: CrewDay = {
+      main: { ...moved.main, sortOrder: order },
+      linked: moved.linked && { ...moved.linked, sortOrder: order + 1 },
+    };
+    void saveDay(d.main.id, { day, removedId: null });
+    setMoveModal(null);
+    revealPerson(day);
+  }
+
+  // #128: drag to reorder, both lines together, within the day.
+  function reorder(mainId: string, beforeId: string | null) {
+    const movedList = moveCrewPerson(ordered, mainId, beforeId);
+    if (movedList === ordered) return;
+    const dayId = rows.find((r) => r.id === mainId)?.jobRequestDayId;
+    const { rows: next, changed } = renumberCrew(movedList);
+    setRows(next);
+    void saveAssignmentOrder(changed.filter((r) => r.jobRequestDayId === dayId)).catch((err: any) => {
+      flash(`Couldn't save the order: ${err?.message ?? err}`, false);
+      void reload(true);
+    });
+  }
+  function nudge(d: CrewDay, people: CrewDay[], step: "up" | "down" | "top") {
+    const i = people.findIndex((x) => x.main.id === d.main.id);
+    if (step === "down") { if (i < people.length - 1) reorder(d.main.id, people[i + 2]?.main.id ?? null); return; }
+    if (i > 0) reorder(d.main.id, people[step === "top" ? 0 : i - 1].main.id);
   }
 
   async function doExport(source: RosterSource) {
@@ -425,7 +553,7 @@ export function JobRequestCrewSection({
         jobRequestId, parsed.meta.source, new Date().toISOString(), result.skipped,
       );
       downloadBlob(blob, filename);
-      await reload();
+      await reload(true);
       const bits = [
         `${result.assignmentsUpserted} loaded`,
         result.assignmentsDeleted ? `${result.assignmentsDeleted} removed` : "",
@@ -570,23 +698,44 @@ export function JobRequestCrewSection({
         </div>
       ) : (
         <>
-          {days.length > 1 && (
-            <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8, fontSize: 12 }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 8, fontSize: 12, flexWrap: "wrap" }}>
+            {days.length > 1 && <>
               <span className="muted">{days.length} days</span>
               <button type="button" className="secondary" onClick={expandAll} style={{ fontSize: 11, padding: "2px 8px" }}>Expand all</button>
               <button type="button" className="secondary" onClick={collapseAll} style={{ fontSize: 11, padding: "2px 8px" }}>Collapse all</button>
-            </div>
-          )}
+            </>}
+            {rows.length > 0 && <>
+              <span style={{ flex: 1 }} />
+              <input type="search" value={nameFilter} onChange={(e) => setNameFilter(e.target.value)}
+                placeholder="Find a name" aria-label="Find a name" className="input-tight" style={{ width: 150 }} />
+              <select value={positionFilter} onChange={(e) => setPositionFilter(e.target.value)}
+                aria-label="Show position" className="input-tight" style={{ width: "auto" }}>
+                <option value="">All positions</option>
+                {positionsInUse.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+              <select value={crewSort} onChange={(e) => changeCrewSort(parseCrewSort(e.target.value))}
+                aria-label="Sort crew" title="My order is the order you drag people into" className="input-tight" style={{ width: "auto" }}>
+                {(Object.keys(CREW_SORT_LABEL) as CrewSort[]).map((k) => (
+                  <option key={k} value={k}>{k === "mine" ? CREW_SORT_LABEL[k] : `Sort: ${CREW_SORT_LABEL[k]}`}</option>
+                ))}
+              </select>
+            </>}
+          </div>
 
           {days.map((d, idx) => {
-            const isExpanded = expandedIds.has(d.id);
-            const crew = assignmentsByDay[d.id] ?? [];
+            const people = peopleByDay.get(d.id) ?? [];
+            const shown = visibleFor(d.id);
+            // While filtering, the days with a match open by themselves.
+            const isExpanded = filterOn ? shown.length > 0 : expandedIds.has(d.id);
+            const crew = people.flatMap(entriesOf);
             const needs = crewNeedsByDay[d.id] ?? [];
-            const confirmedCount = crew.filter((c) => c.confirmed).length;
+            const confirmedIds = new Set(people.filter((p) => p.main.confirmed).flatMap((p) => entriesOf(p).map((r) => r.id)));
+            const confirmedCount = people.filter((p) => p.main.confirmed).length;
             const prev = idx > 0 ? days[idx - 1] : null;
 
             // Spec adherence per position: aggregate need + confirmed by
-            // position id (NULL key for positionless rows).
+            // position id (NULL key for positionless rows). Each line with its
+            // own role is a seat; Confirmed belongs to the person.
             type Stat = { need: number; confirmed: number };
             const byPosition = new Map<string, Stat>();
             for (const n of needs) {
@@ -595,7 +744,7 @@ export function JobRequestCrewSection({
               s.need += n.quantity || 0;
               byPosition.set(k, s);
             }
-            for (const a of crew.filter((x) => x.confirmed)) {
+            for (const a of crew.filter((x) => confirmedIds.has(x.id))) {
               const k = a.positionId || "(none)";
               const s = byPosition.get(k) ?? { need: 0, confirmed: 0 };
               s.confirmed += 1;
@@ -619,6 +768,7 @@ export function JobRequestCrewSection({
             // below, copy planned → actual). Warn here; don't block — jobs
             // legitimately exist as leads before the schedule is known.
             const noDayWindow = !dayWindow;
+            const showShift = shifts.length >= 2;
             return (
               <div key={d.id} style={{
                 border: "1px solid var(--border, #e5e7eb)", borderRadius: 8,
@@ -627,12 +777,13 @@ export function JobRequestCrewSection({
                 <button
                   type="button"
                   onClick={() => toggleExpanded(d.id)}
+                  disabled={filterOn}
                   style={{
                     width: "100%", display: "flex", alignItems: "center", gap: 10,
                     background: isExpanded ? "var(--accent, #2563eb)" : "#f7f4ee",
                     color: isExpanded ? "#fff" : "#1a1a1a",
                     border: "none", borderRadius: isExpanded ? "8px 8px 0 0" : 8,
-                    padding: "10px 14px", cursor: "pointer", textAlign: "left",
+                    padding: "10px 14px", cursor: filterOn ? "default" : "pointer", textAlign: "left",
                     borderBottom: isExpanded ? "1px solid var(--border, #e5e7eb)" : "none",
                   }}
                 >
@@ -644,13 +795,14 @@ export function JobRequestCrewSection({
                     </span>
                   )}
                   <span style={{ fontSize: 12, flex: 1, opacity: 0.9, display: "flex", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
-                    {totalNeed > 0 && (
+                    {filterOn && <span>{shown.length} of {people.length} crew</span>}
+                    {!filterOn && totalNeed > 0 && (
                       <span>{totalConfirmed}/{totalNeed} spec filled</span>
                     )}
-                    {totalNeed === 0 && crew.length > 0 && (
-                      <span>{crew.length} assigned (no spec set)</span>
+                    {!filterOn && totalNeed === 0 && people.length > 0 && (
+                      <span>{people.length} assigned (no spec set)</span>
                     )}
-                    {confirmedCount > 0 && totalNeed === 0 && (
+                    {!filterOn && confirmedCount > 0 && totalNeed === 0 && (
                       <span>· {confirmedCount} confirmed</span>
                     )}
                     {deficit > 0 && (
@@ -687,169 +839,192 @@ export function JobRequestCrewSection({
                             <strong>none set</strong> — add times on Daily Requirements.
                           </span>}
                     </div>
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
-                      <span />{/* #96: "Confirmed = they've agreed to work it" moved to the column header's tooltip */}
-                      <div style={{ display: "flex", gap: 6 }}>
-                        {prev && (assignmentsByDay[prev.id]?.length ?? 0) > 0 && (
-                          <button
-                            type="button"
-                            className="secondary"
-                            disabled={disabled}
-                            onClick={() => copyFromPreviousDay(d.id, prev.id)}
-                            style={{ fontSize: 11, padding: "2px 8px" }}
-                            title="Copy yesterday's assignments to today"
-                          >Copy ↑</button>
-                        )}
+                    <div style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", marginBottom: 6, gap: 6 }}>
+                      {prev && (peopleByDay.get(prev.id)?.length ?? 0) > 0 && (
                         <button
                           type="button"
+                          className="secondary"
                           disabled={disabled}
-                          onClick={() => addAssignment(d.id)}
-                          style={{ fontSize: 11, padding: "2px 10px" }}
-                        >+ Add Crew Member</button>
-                      </div>
+                          onClick={() => copyFromPreviousDay(d.id, prev.id)}
+                          style={{ fontSize: 11, padding: "2px 8px" }}
+                          title="Copy the previous day's crew to this day (anyone already here is skipped)"
+                        >Copy ↑</button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => addAssignment(d.id)}
+                        style={{ fontSize: 11, padding: "2px 10px" }}
+                      >+ Add Crew Member</button>
                     </div>
 
-                    {crew.length === 0 ? (
+                    {people.length === 0 ? (
                       <div className="muted" style={{ fontSize: 12, padding: "6px 0" }}>
                         No one assigned for this day yet.
                       </div>
                     ) : (
-                      <table style={{ width: "100%", fontSize: 12 }}>
+                      <div className="crew-grid-wrap">
+                      <table className="crew-grid line-table" style={{ width: "100%", fontSize: 12 }}>
                         <thead>
                           <tr style={{ color: "#666", fontSize: 11 }}>
                             <th style={{ textAlign: "left" }}>Employee</th>
+                            <th title="Line 2 is the same as line 1 unless you change it">#</th>
                             <th style={{ textAlign: "left" }}>Position</th>
                             <th style={{ textAlign: "left" }}>Specialty</th>
-                            {shifts.length >= 2 && <th style={{ textAlign: "left", width: 120 }}>Shift</th>}
-                            <th style={{ textAlign: "left", width: 90 }} title="They've agreed to work this day">Confirmed</th>
+                            {showShift && <th style={{ textAlign: "left" }}>Shift</th>}
+                            <th style={{ textAlign: "left" }} title="Grey = the day's schedule; dark = this person's own time">Planned In</th>
+                            <th style={{ textAlign: "left" }}>Planned Out</th>
+                            <th title="They've agreed to work this day">Confirmed</th>
+                            <th title="A reminder was sent (the spreadsheet's Reminder Sent column)">Reminder</th>
                             <th style={{ textAlign: "left" }}>Notes</th>
-                            <th style={{ width: 30 }}></th>
+                            <th></th>
                           </tr>
                         </thead>
-                        <tbody>
-                          {crew.map((a) => {
-                            const spcOptions = a.positionId ? (specialtiesByPosition.get(a.positionId) ?? []) : [];
-                            const plannedColSpan = 6 + (shifts.length >= 2 ? 1 : 0);
+                        {shown.map((p, i) => {
+                          const { main } = p;
+                          const two = p.linked ?? main;
+                          const name = personName(p) || "this row";
+                          const rowClass = `line-band-${i % 4}`;
+                          // Line 2 needs a person and line 1's position first.
+                          const line2Off = disabled || !main.employeeKey || !main.positionId;
+
+                          const roleCells = (line: 1 | 2) => {
+                            const r = line === 1 ? main : two;
+                            const off = line === 1 ? disabled : line2Off;
+                            const follows = (same: boolean) => line === 2 && same;
+                            const tip = line === 2 && !off ? "Same as line 1 unless you change it" : undefined;
+                            const spcOptions = r.positionId ? (specialtiesByPosition.get(r.positionId) ?? []) : [];
                             return (
-                              <Fragment key={a.id}>
-                              <tr data-assignment-id={a.id}>
+                              <>
+                                <td className="c-line">{line}</td>
                                 <td>
-                                  <LazyEmployeePicker
-                                    employeeKey={a.employeeKey}
-                                    disabled={disabled}
-                                    onSelect={(emp) => patchAssignment(d.id, a, { employeeKey: emp.employeeKey })}
-                                  />
-                                  <PayrollReadinessFlag employeeKey={a.employeeKey} />
+                                  <LazyPick ariaLabel={`Position, line ${line}, ${name}`}
+                                    value={r.positionId || ""}
+                                    text={positionNameById.get(r.positionId || "") ?? ""}
+                                    options={positions}
+                                    blank={line === 1 ? "— pick —" : undefined}
+                                    disabled={off} title={tip}
+                                    missing={line === 1 && !!main.employeeKey && !r.positionId}
+                                    follows={follows((two.positionId || null) === (main.positionId || null))}
+                                    onChange={(v) => {
+                                      const positionId = v || undefined;
+                                      const keep = r.specialtyId && specialties.some((sp) => sp.id === r.specialtyId && sp.positionId === positionId);
+                                      void setRole(p, line, {
+                                        positionId,
+                                        specialtyId: line === 2 && positionId === main.positionId ? main.specialtyId : keep ? r.specialtyId : undefined,
+                                      });
+                                    }} />
                                 </td>
                                 <td>
-                                  <select
-                                    disabled={disabled}
-                                    value={a.positionId ?? ""}
-                                    onChange={(e) => patchAssignment(d.id, a, {
-                                      positionId: e.target.value || undefined,
-                                      specialtyId: undefined,
-                                    })}
-                                  >
-                                    <option value="">— Select —</option>
-                                    {positions.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-                                  </select>
+                                  <LazyPick ariaLabel={`Specialty, line ${line}, ${name}`}
+                                    value={r.specialtyId || ""}
+                                    text={specialtyNameById.get(r.specialtyId || "") ?? ""}
+                                    options={spcOptions}
+                                    blank="—"
+                                    disabled={off || !r.positionId}
+                                    title={tip ?? (!r.positionId ? "Pick a position first" : undefined)}
+                                    follows={follows((two.positionId || null) === (main.positionId || null) && (two.specialtyId || null) === (main.specialtyId || null))}
+                                    onChange={(v) => void setRole(p, line, { specialtyId: v || undefined })} />
                                 </td>
-                                <td>
-                                  <select
-                                    disabled={disabled || !a.positionId}
-                                    value={a.specialtyId ?? ""}
-                                    onChange={(e) => patchAssignment(d.id, a, { specialtyId: e.target.value || undefined })}
-                                  >
-                                    <option value="">— Select —</option>
-                                    {spcOptions.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                                  </select>
-                                </td>
-                                {shifts.length >= 2 && (
+                                {showShift && (
                                   <td>
-                                    <select
-                                      disabled={disabled}
-                                      value={a.shiftId ?? ""}
-                                      onChange={(e) => patchAssignment(d.id, a, { shiftId: e.target.value || undefined })}
-                                      title="Optional. Leave blank for general/unspecified."
-                                    >
-                                      <option value="">— Any —</option>
-                                      {shifts.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
-                                    </select>
+                                    <LazyPick ariaLabel={`Shift, line ${line}, ${name}`}
+                                      value={r.shiftId || ""}
+                                      text={shiftLabelById.get(r.shiftId || "") ?? ""}
+                                      options={shifts.map((sh) => ({ id: sh.id, name: sh.label }))}
+                                      blank={line === 1 ? "— any —" : undefined}
+                                      disabled={off} title={tip}
+                                      follows={follows((two.shiftId || null) === (main.shiftId || null))}
+                                      onChange={(v) => void setRole(p, line, { shiftId: v || undefined })} />
                                   </td>
                                 )}
+                                {/* Planned times — the "planned" side of Planned-vs-Actual.
+                                    Line 1 = In/Out 1 (the day's first block), line 2 =
+                                    In/Out 2 (its second block). #39/#69: each field HOLDS
+                                    the resolved time, grey when it's the day's. */}
                                 <td>
-                                  {/* The box is the only control — a static ✓
-                                      beside it read as the status and made an
-                                      unconfirmed row look like it had no
-                                      control at all. Confirmation must be
-                                      settable here, not seeded by the import. */}
-                                  <label style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                                    <input
-                                      type="checkbox"
-                                      disabled={disabled}
-                                      checked={a.confirmed}
-                                      onChange={(e) => patchAssignment(d.id, a, { confirmed: e.target.checked })}
-                                    />
-                                  </label>
+                                  <PlannedTimeInput label={`Planned in, line ${line}, ${name}`} disabled={disabled}
+                                    stored={line === 1 ? main.plannedIn1 : two.plannedIn2}
+                                    inherited={line === 1 ? d.startTime : d.startTime2}
+                                    onChange={(v) => void setPlanned(p, line === 1 ? { plannedIn1: v } : { plannedIn2: v })} />
                                 </td>
                                 <td>
-                                  <input
-                                    disabled={disabled}
-                                    value={a.notes ?? ""}
-                                    onChange={(e) => patchAssignment(d.id, a, { notes: e.target.value })}
-                                    placeholder="optional"
-                                  />
+                                  <PlannedTimeInput label={`Planned out, line ${line}, ${name}`} disabled={disabled}
+                                    stored={line === 1 ? main.plannedOut1 : two.plannedOut2}
+                                    inherited={line === 1 ? d.endTime : d.endTime2}
+                                    onChange={(v) => void setPlanned(p, line === 1 ? { plannedOut1: v } : { plannedOut2: v })} />
                                 </td>
-                                <td>
-                                  <button
-                                    type="button"
-                                    className="secondary"
-                                    disabled={disabled}
-                                    onClick={() => removeAssignment(d.id, a)}
-                                    style={{ color: "#a00", padding: "2px 6px", fontSize: 12 }}
-                                  >✕</button>
-                                </td>
-                              </tr>
-                              {/* Planned times — the "planned" side of Planned-vs-Actual.
-                                  Optional per-worker schedule; a blank pair falls back to
-                                  the matching day block. Pair 2 = meal-break return or a
-                                  second shift.
+                              </>
+                            );
+                          };
 
-                                  #39 → #69: `placeholder` is ignored on <input type="time">
-                                  and Safari draws a fake 12:30 PM in an empty one, so each
-                                  field now HOLDS the resolved time (grey when inherited) —
-                                  see PlannedTimeInput. */}
-                              <tr>
-                                <td colSpan={plannedColSpan} style={{ paddingTop: 0, paddingBottom: 8 }}>
-                                  <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 11, color: "#666" }}>
-                                    <span style={{ minWidth: 54 }}>Planned:</span>
-                                    {/* #69/#96: grey = the day's schedule, dark = this
-                                        person's own time, ↺ resets. The colour carries
-                                        what the per-row hint text used to say. */}
-                                    <PlannedTimeInput label="Planned in (pair 1)" disabled={disabled}
-                                      stored={a.plannedIn1} inherited={d.startTime}
-                                      onChange={(v) => patchAssignment(d.id, a, { plannedIn1: v })} />
-                                    <span>–</span>
-                                    <PlannedTimeInput label="Planned out (pair 1)" disabled={disabled}
-                                      stored={a.plannedOut1} inherited={d.endTime}
-                                      onChange={(v) => patchAssignment(d.id, a, { plannedOut1: v })} />
-                                    <span style={{ opacity: 0.6, padding: "0 4px" }}>·</span>
-                                    <span style={{ minWidth: 30 }}>back</span>
-                                    <PlannedTimeInput label="Planned in (pair 2)" disabled={disabled}
-                                      stored={a.plannedIn2} inherited={d.startTime2}
-                                      onChange={(v) => patchAssignment(d.id, a, { plannedIn2: v })} />
-                                    <span>–</span>
-                                    <PlannedTimeInput label="Planned out (pair 2)" disabled={disabled}
-                                      stored={a.plannedOut2} inherited={d.endTime2}
-                                      onChange={(v) => patchAssignment(d.id, a, { plannedOut2: v })} />
+                          return (
+                            <tbody key={main.id}
+                              className={`line-employee${highlightId === main.id ? " line-highlight" : ""}`}
+                              data-day={d.id} data-person={main.id} data-assignment-id={main.id}>
+                              <tr className={`line-row ${rowClass}${!main.employeeKey ? " line-unlinked" : ""}`}>
+                                <td rowSpan={2} className="name-cell">
+                                  <div className="name-row">
+                                    <span className="name-tools">
+                                      <button type="button" className="drag-handle" disabled={!canReorder}
+                                        aria-label={`Move ${name}. Use the up and down arrow keys.`}
+                                        title={canReorder ? "Drag to reorder" : "Choose My order and clear the filter to reorder"}
+                                        onPointerDown={(e) => startRowDrag(e, reorder)}
+                                        onKeyDown={(e) => {
+                                          const step = e.key === "ArrowUp" ? "up" : e.key === "ArrowDown" ? "down" : e.key === "Home" ? "top" : null;
+                                          if (step) { e.preventDefault(); nudge(p, shown, step); }
+                                        }}>⠿</button>
+                                    </span>
+                                    <div style={{ flex: 1, minWidth: 0 }}>
+                                      <LazyEmployeePicker
+                                        employeeKey={main.employeeKey}
+                                        displayName={personName(p) || undefined}
+                                        disabled={disabled}
+                                        onSelect={(emp) => changePerson(p, emp)}
+                                      />
+                                      <div className="name-actions">
+                                        <button type="button" className="icon-btn" disabled={!canReorder || i === 0}
+                                          onClick={() => nudge(p, shown, "top")} title="Move to the top of the day" aria-label={`Move ${name} to the top`}>⤒</button>
+                                        <button type="button" className="icon-btn" disabled={disabled || days.length < 2}
+                                          onClick={() => setMoveModal({ mainId: main.id, dayId: "" })}
+                                          title="Move to another day" aria-label={`Move ${name} to another day`}>📅</button>
+                                        <PayrollReadinessFlag employeeKey={main.employeeKey} />
+                                      </div>
+                                    </div>
+                                  </div>
+                                </td>
+                                {roleCells(1)}
+                                <td rowSpan={2} className="check-cell">
+                                  {/* The box is the only control — confirmation must be
+                                      settable here, not seeded by the import. */}
+                                  <input type="checkbox" aria-label={`Confirmed, ${name}`} disabled={disabled}
+                                    checked={main.confirmed} onChange={(e) => void setShared(p, { confirmed: e.target.checked })} />
+                                </td>
+                                <td rowSpan={2} className="check-cell">
+                                  <input type="checkbox" aria-label={`Reminder sent, ${name}`} disabled={disabled}
+                                    checked={!!main.reminderSent} onChange={(e) => void setShared(p, { reminderSent: e.target.checked })} />
+                                </td>
+                                <td rowSpan={2}>
+                                  <input className="notes-input" disabled={disabled} aria-label={`Notes, ${name}`}
+                                    value={main.notes ?? ""} placeholder="optional"
+                                    onChange={(e) => void setShared(p, { notes: e.target.value })} />
+                                </td>
+                                <td rowSpan={2}>
+                                  <div className="status-cell">
+                                    <button type="button" className="secondary" disabled={disabled}
+                                      onClick={() => removePerson(p)} title="Remove this person from the day"
+                                      style={{ color: "#a00" }}>Delete</button>
                                   </div>
                                 </td>
                               </tr>
-                              </Fragment>
-                            );
-                          })}
-                        </tbody>
+                              <tr className={`line-row line-row-end ${rowClass}`}>
+                                {roleCells(2)}
+                              </tr>
+                            </tbody>
+                          );
+                        })}
                       </table>
+                      </div>
                     )}
                   </div>
                 )}
@@ -858,6 +1033,31 @@ export function JobRequestCrewSection({
           })}
         </>
       )}
+
+      {moveModal && (() => {
+        const p = pairCrew(rows).find((x) => x.main.id === moveModal.mainId);
+        if (!p) return null;
+        return (
+          <div onClick={() => setMoveModal(null)} style={{
+            position: "fixed", inset: 0, background: "rgba(0,0,0,0.5)", zIndex: 3000,
+            display: "flex", alignItems: "center", justifyContent: "center",
+          }}>
+            <form onClick={(e) => e.stopPropagation()} onSubmit={(e) => { e.preventDefault(); moveToDay(); }}
+              style={{ width: "min(360px, 95vw)", background: "#fff", borderRadius: 12, padding: 18, boxShadow: "0 20px 60px rgba(0,0,0,0.3)" }}>
+              <h3 style={{ marginTop: 0, fontSize: 16 }}>Move {personName(p) || "this row"} to</h3>
+              <select required autoFocus value={moveModal.dayId} aria-label="Day"
+                onChange={(e) => setMoveModal({ ...moveModal, dayId: e.target.value })} style={{ width: "100%" }}>
+                <option value="">— pick a day —</option>
+                {days.filter((x) => x.id !== p.main.jobRequestDayId).map((x) => <option key={x.id} value={x.id}>{dayLabel(x)}</option>)}
+              </select>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 14 }}>
+                <button type="button" className="secondary" onClick={() => setMoveModal(null)}>Cancel</button>
+                <button type="submit" disabled={!moveModal.dayId}>Move</button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
 
       {pendingImport && (
         <div

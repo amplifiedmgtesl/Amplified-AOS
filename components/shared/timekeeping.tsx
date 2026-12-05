@@ -23,10 +23,12 @@ import { resolvePlannedTimes } from "@/lib/jobs/planned-times";
 import { nextDayFlags, PRINT_SORT_LABEL, sortForPrint, type PrintSort } from "@/lib/jobs/print-format";
 import {
   copyDays, dayHours, dayLocked, dayStatus, dayTimes, editRole, editShared, editTimes, entriesOf, findPersonOnDay,
-  flattenDays, hasTime, lineTwoEntry, mergePlannedSlots, movePerson, pairEntries, personDayKey, replaceDay, workedEntries,
+  flattenDays, hasTime, lineTwoEntry, movePerson, pairEntries, personDayKey, replaceDay, workedEntries,
   type EditContext, type EditResult, type PersonDay, type RolePatch,
 } from "@/lib/timekeeping/person-day";
 import { startRowDrag } from "@/lib/timekeeping/row-drag";
+import { LazyPick } from "./lazy-pick";
+import { crewByPersonDay, crewDayPlan } from "@/lib/timekeeping/crew-day";
 import type { EmployeeRecord, JobRequest, TimeEntry, Timesheet } from "@/lib/store/types";
 import { EqualizerLoader } from "@/components/shared/equalizer-loader";
 import { JobHealthBanner } from "@/components/shared/job-health-banner";
@@ -127,45 +129,6 @@ function LazyTimeSelect({
     >
       {value ? formatClock(value) : <span style={{ color: "#bbb" }}>—</span>}
     </div>
-  );
-}
-
-/**
- * Position / specialty / shift. Plain text until clicked, then the real
- * dropdown — every person has two lines (#125), and mounting six full dropdowns
- * each would crawl on a big day. `follows` mutes a line 2 that's the same as
- * line 1.
- */
-function LazyPick({ value, text, options, blank, onChange, disabled, missing, follows, ariaLabel, title }: {
-  value: string; text: string; options: { id: string; name: string }[];
-  /** Label of the empty choice; leave out when the cell can't be blank. */
-  blank?: string;
-  onChange: (v: string) => void;
-  disabled?: boolean; missing?: boolean; follows?: boolean; ariaLabel: string; title?: string;
-}) {
-  const [active, setActive] = useState(false);
-  const open = useCallback((el: HTMLSelectElement | null) => {
-    if (!el) return;
-    el.focus();
-    try { el.showPicker(); } catch { /* older browser: one more click opens it */ }
-  }, []);
-  return (
-    <>
-      {active && !disabled ? (
-        <select ref={open} className="input-tight" aria-label={ariaLabel} value={value}
-          onChange={(e) => { onChange(e.target.value); setActive(false); }}
-          onBlur={() => setActive(false)}>
-          {(blank !== undefined || !value) && <option value="">{blank ?? ""}</option>}
-          {options.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
-        </select>
-      ) : (
-        <button type="button" className={`cell-pick hide-print${missing ? " is-missing" : ""}${follows ? " is-following" : ""}`}
-          disabled={disabled} onClick={() => setActive(true)} title={title} aria-label={`${ariaLabel}: ${text || "not set"}`}>
-          {text || blank || "—"}
-        </button>
-      )}
-      <span className="print-time">{text}</span>
-    </>
   );
 }
 
@@ -1012,44 +975,34 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
         shiftId: slot.shiftId || onlyShiftId,
       }, editCtx).day;
 
-      const slotsByPerson = new Map<string, typeof slots>();
-      for (const slot of slots) {
-        if (!slot.employeeKey || noWindowDays.includes(slot.eventDate)) continue;
-        const key = personDayKey(slot.employeeKey, slot.eventDate);
-        slotsByPerson.set(key, [...(slotsByPerson.get(key) ?? []), slot]);
-      }
+      // #126: Assigned Crew already holds one person per day, with line 2 as
+      // its own linked assignment — copy main → main and linked → linked.
+      const crewDays = crewByPersonDay(slots.filter((s) => !noWindowDays.includes(s.eventDate)));
       const onSheet = new Map<string, PersonDay[]>();
       for (const d of allPeople) {
         const key = personDayKey(d.main.employeeKey, d.main.workDate);
         if (key) onSheet.set(key, [...(onSheet.get(key) ?? []), d]);
       }
-      for (const [key, mine] of slotsByPerson) {
-        // Earliest shift on line 1, when every shift has its own planned start.
-        const ordered = mine.every((s) => s.plannedIn1)
-          ? [...mine].sort((a, b) => a.plannedIn1!.localeCompare(b.plannedIn1!)) : mine;
+      for (const [key, crew] of crewDays) {
         const here = onSheet.get(key) ?? [];
-        const covered = new Set(here.flatMap(entriesOf).map((r) => shiftKey(r.shiftId)));
-        const missing = ordered.filter((s) => !covered.has(shiftKey(s.shiftId)));
-        if (missing.length === 0) continue;
-        let left = missing;
         if (here.length === 0) {
-          let d: PersonDay = { main: newMain(missing[0]), linked: null };
-          if (missing[1]) d = withLineTwo(d, missing[1]);
+          let d: PersonDay = { main: newMain(crew.main), linked: null };
+          if (crew.linked) d = withLineTwo(d, crew.linked);
           added.push(d);
           additions.push(...entriesOf(d));
-          left = missing.slice(2);
-        } else {
-          // Already on the day: the new shift goes on line 2 if it's free.
-          const d = here[0];
-          const free = here.length === 1 && !d.linked && !d.main.userId && !dayLocked(d)
-            && !d.main.timeIn2 && !d.main.timeOut2 && missingRole(d.main).length === 0;
-          const next = free ? withLineTwo(d, missing[0]) : d;
-          if (next.linked) { secondLines.push(next); left = missing.slice(1); }
+          continue;
         }
-        for (const s of left) {
-          const who = here[0]?.main ?? added[added.length - 1].main;
-          notAdded.push(`${personName(who)}, ${s.eventDate}${s.shiftLabel ? `, ${s.shiftLabel}` : ""}`);
-        }
+        // Already on the day: only a second role can still be added, on a free line 2.
+        if (!crew.linked) continue;
+        const d = here[0];
+        const hasRole = entriesOf(d).some((r) => shiftKey(r.shiftId) === shiftKey(crew.linked!.shiftId)
+          && (r.positionId || null) === (crew.linked!.positionId || null));
+        if (hasRole) continue;
+        const free = here.length === 1 && !d.linked && !d.main.userId && !dayLocked(d)
+          && !d.main.timeIn2 && !d.main.timeOut2 && missingRole(d.main).length === 0;
+        const next = free ? withLineTwo(d, crew.linked) : d;
+        if (next.linked) secondLines.push(next);
+        else notAdded.push(`${personName(d.main)}, ${crew.linked.eventDate}${crew.linked.shiftLabel ? `, ${crew.linked.shiftLabel}` : ""}`);
       }
       const notAddedNote = notAdded.length > 0
         ? `\n\nNot added — this person's two lines are already used:\n${notAdded.slice(0, 8).map((t) => `  • ${t}`).join("\n")}${notAdded.length > 8 ? `\n  …and ${notAdded.length - 8} more` : ""}`
@@ -1145,13 +1098,9 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
       // Index planned data by the same (employee|date|shift) grain the grid
       // uses; a single-shift job treats a missing shift as its one shift.
       const shiftKey = (s: string | null | undefined) => s || onlyShiftId || "";
-      const bySlotKey = new Map<string, (typeof slots)[number]>();
-      for (const s of slots) {
-        bySlotKey.set(`${s.employeeKey || ""}|${s.eventDate}|${shiftKey(s.shiftId)}`, s);
-      }
+      const crewDays = crewByPersonDay(slots);
       let filled = 0, skippedFilled = 0, skippedLocked = 0, noPlan = 0, noRole = 0, skippedNoShow = 0;
       const filledDays = new Set<string>();
-      const slotOf = (r: TimeEntry) => bySlotKey.get(`${r.employeeKey || ""}|${r.workDate || ""}|${shiftKey(r.shiftId)}`) ?? null;
       const nextRows = flattenDays(allPeople.map((d) => {
         if (!selectedIds.has(d.main.id)) return d;
         const status = dayStatus(d);
@@ -1162,7 +1111,8 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
         // Shared resolver with the print documents and the kiosk — all have to
         // resolve "expected" identically. The slot row carries both the
         // assignment's planned_* and its day's window.
-        const s = mergePlannedSlots(slotOf(d.main), slotOf(lineTwoEntry(d)));
+        const crew = crewDays.get(personDayKey(d.main.employeeKey, d.main.workDate));
+        const s = crew ? crewDayPlan(crew) : null;
         const plan = s && resolvePlannedTimes(s, s);
         if (!plan || plan.isEmpty) { noPlan++; return d; }
         filled++;

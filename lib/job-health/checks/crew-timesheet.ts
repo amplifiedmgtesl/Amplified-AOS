@@ -12,6 +12,17 @@ import { dayStatus, dayTimes, entriesOf, pairEntries, type PersonDay } from "@/l
 /** A work day counts as over at noon the next day — late enough that a shift
  *  running past midnight has finished, early enough to chase it the morning
  *  after. Local time, same as the dates people type. */
+
+/** A person's two lines are two assignment rows; count them once. */
+function onePerPersonDay<T extends { employeeKey?: string; jobRequestDayId: string }>(rows: T[]): T[] {
+  const seen = new Set<string>();
+  return rows.filter((a) => {
+    const k = `${a.employeeKey}|${a.jobRequestDayId}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
 export function dayIsOver(workDate: string | undefined, now: Date): boolean {
   if (!workDate || !/^\d{4}-\d{2}-\d{2}$/.test(workDate)) return false;
   const [y, m, d] = workDate.split("-").map(Number);
@@ -210,7 +221,8 @@ export const crewTimesheetChecks: CheckFn[] = [
   (ctx) => {
     if (ctx.shifts.length < 2) return [];
     const dayDate = new Map(ctx.days.map((d) => [d.id, d.eventDate] as const));
-    const rows = ctx.assignments.filter((a) => a.employeeKey && !a.shiftId);
+    // One per person per day, even when both of their lines lack a shift (#126).
+    const rows = onePerPersonDay(ctx.assignments.filter((a) => a.employeeKey && !a.shiftId));
     if (rows.length === 0) return [];
     const days = [...new Set(rows.map((a) => dayDate.get(a.jobRequestDayId) ?? "?"))].sort();
     return [{
@@ -236,7 +248,7 @@ export const crewTimesheetChecks: CheckFn[] = [
     }
     if (soon.size === 0) return [];
     const dayDate = new Map(ctx.days.map((d) => [d.id, d.eventDate] as const));
-    const rows = ctx.assignments.filter((a) => a.employeeKey && !a.confirmed && soon.has(a.jobRequestDayId));
+    const rows = ctx.assignments.filter((a) => a.employeeKey && !a.linkedToId && !a.confirmed && soon.has(a.jobRequestDayId));
     if (rows.length === 0) return [];
     const days = [...new Set(rows.map((a) => dayDate.get(a.jobRequestDayId)!))].sort();
     return [{

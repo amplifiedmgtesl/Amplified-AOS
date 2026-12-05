@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { JobRequestAssignment } from "@/lib/store/types";
 import {
-  copyCrewDays, crewLines, crewPlanned, editCrewPlanned, editCrewRole, editCrewShared,
-  findCrewOnDay, moveCrewPerson, pairCrew, renumberCrew, type CrewDay, type CrewEditContext,
+  copyCrewDays, crewByPersonDay, crewDayPlan, crewLines, crewSlotForRow, crewPlanned, editCrewPlanned, editCrewRole, editCrewShared,
+  findCrewOnDay, moveCrewPerson, orderCrew, pairCrew, renumberCrew, replaceCrewDay, type CrewDay, type CrewEditContext,
 } from "@/lib/timekeeping/crew-day";
 
 const a = (id: string, patch: Partial<JobRequestAssignment> = {}): JobRequestAssignment => ({
@@ -65,11 +65,11 @@ describe("line 2 on Assigned Crew", () => {
     expect(editCrewPlanned(single(a("b")), { plannedOut2: "19:00" }).main.plannedOut2).toBe("19:00");
   });
 
-  it("the person goes on both rows, confirmed and notes only on the main row", () => {
+  it("person and Confirmed go on both rows, notes only on the main row", () => {
     const split = editCrewRole(single(a("a")), 2, { shiftId: "out" }, ctx).day;
     const r = editCrewShared(split, { employeeKey: "emp-z", confirmed: false, notes: "x" });
     expect(r.main).toMatchObject({ employeeKey: "emp-z", confirmed: false, notes: "x" });
-    expect(r.linked).toMatchObject({ employeeKey: "emp-z", notes: undefined });
+    expect(r.linked).toMatchObject({ employeeKey: "emp-z", confirmed: false, notes: undefined });
   });
 });
 
@@ -110,5 +110,33 @@ describe("order", () => {
     const { rows: out, changed } = renumberCrew(moveCrewPerson(rows, "c", "a"));
     expect(out.map((r) => [r.id, r.sortOrder])).toEqual([["c", 0], ["a", 1], ["b", 2], ["bl", 3], ["z", 0]]);
     expect(changed.map((r) => r.id)).toEqual(["c", "a", "b", "bl"]);
+  });
+});
+
+describe("replace + order", () => {
+  it("drops a folded-away linked row and keeps the person's place", () => {
+    const rows = [a("a"), a("b"), a("bl", { linkedToId: "b", shiftId: "out" }), a("c")];
+    const folded = editCrewRole(pairCrew(rows)[1], 2, { shiftId: "in" }, ctx).day;
+    expect(replaceCrewDay(rows, "b", folded).map((r) => r.id)).toEqual(["a", "b", "c"]);
+  });
+  it("orders by sort_order, keeping ties in list order", () => {
+    const rows = [a("a", { sortOrder: 2 }), a("b", { sortOrder: 1 }), a("c", { sortOrder: 1 })];
+    expect(orderCrew(rows).map((r) => r.id)).toEqual(["b", "c", "a"]);
+  });
+});
+
+describe("crew seen from the timesheet", () => {
+  const slot = (assignmentId: string, p: Partial<{ linkedToId: string | null; employeeKey: string | null; eventDate: string; shiftId: string | null; plannedIn1: string | null; plannedIn2: string | null; plannedOut2: string | null }> = {}) => ({
+    assignmentId, linkedToId: null, employeeKey: "e1", eventDate: "2026-12-05", shiftId: "in",
+    plannedIn1: "08:00", plannedIn2: null, plannedOut2: null, ...p,
+  });
+  it("pairs a person's two lines and merges the plan", () => {
+    const m = crewByPersonDay([slot("l", { linkedToId: "a", shiftId: "out", plannedIn1: null, plannedIn2: "18:00", plannedOut2: "23:00" }), slot("a"), slot("b", { employeeKey: null })]);
+    expect([...m.keys()]).toEqual(["e1|2026-12-05"]);
+    const d = m.get("e1|2026-12-05")!;
+    expect(crewDayPlan(d)).toMatchObject({ assignmentId: "a", plannedIn1: "08:00", plannedIn2: "18:00", plannedOut2: "23:00" });
+    expect(crewSlotForRow(d, "out")?.assignmentId).toBe("l");
+    expect(crewSlotForRow(d, "other")?.assignmentId).toBe("a");
+    expect(crewSlotForRow(undefined, "in")).toBeNull();
   });
 });

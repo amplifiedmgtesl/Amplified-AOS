@@ -48,12 +48,14 @@ import {
   loadTimesheetForJobLive,
   saveTimesheetEntries,
 } from "@/lib/store/app-store";
-import { dayTimes, editTimes, entriesOf, lineTwoEntry, mergePlannedSlots, pairEntries, replaceDay, type PersonDay } from "@/lib/timekeeping/person-day";
+import { dayTimes, editTimes, entriesOf, lineTwoEntry, pairEntries, personDayKey, replaceDay, type PersonDay } from "@/lib/timekeeping/person-day";
 import type { JobRequest, JobRequestDay, TimeEntry, Timesheet } from "@/lib/store/types";
 import { SignaturePad, type SignaturePadHandle } from "@/components/shared/signature-pad";
 import { deviceLocalDate, deviceTimeZone, roundInstantToTimeString } from "@/lib/timeclock/time";
 import { uploadSignature, upsertCapture } from "@/lib/storage/timesheet-captures";
 import { loadJobCrewSlots, type JobCrewSlot } from "@/lib/storage/job-request-assignments";
+import { crewByPersonDay, crewDayPlan, crewSlotForRow } from "@/lib/timekeeping/crew-day";
+import type { Paired } from "@/lib/timekeeping/person-day";
 import { loadJobRequestDays } from "@/lib/storage/job-request-days";
 import { loadShifts } from "@/lib/storage/job-request-shifts";
 import { plannedBlocks, printRangeText, sortForPrint, parsePrintSort, PRINT_SORT_LABEL, type PrintSort, type PrintRange } from "@/lib/jobs/print-format";
@@ -107,11 +109,6 @@ const SLOT_LABEL: Record<Slot, string> = {
 const SLOT_BLOCK: Record<Slot, 1 | 2> = { in1: 1, out1: 1, in2: 2, out2: 2 };
 const SLOT_FIELD = { in1: "timeIn1", out1: "timeOut1", in2: "timeIn2", out2: "timeOut2" } as const;
 
-/** Key a timesheet row to its crew assignment — same grain the grid uses. */
-function slotKey(employeeKey: string | null | undefined, workDate: string | null | undefined, shiftId: string | null | undefined): string {
-  return `${employeeKey || ""}|${workDate || ""}|${shiftId || ""}`;
-}
-
 /** Long date for the on-screen clock: "Monday, August 11, 2026". */
 function formatLongDate(d: Date): string {
   return d.toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" });
@@ -139,7 +136,7 @@ export default function TimeClockPage() {
   // #50: planned times + named shift for this job's crew, keyed by
   // (employee|date|shift). Empty map is survivable — the screen just shows
   // "not scheduled" rather than failing.
-  const [crewSlots, setCrewSlots] = useState<Map<string, JobCrewSlot>>(new Map());
+  const [crewSlots, setCrewSlots] = useState<Map<string, Paired<JobCrewSlot>>>(new Map());
   // #106: how many active shifts the job has — shift is required only at 2+.
   const [shiftCount, setShiftCount] = useState(0);
   // #80: roster sort, remembered on this device. Default last name.
@@ -237,7 +234,7 @@ export default function TimeClockPage() {
       ]);
       setShiftCount(shiftRows.length);
       setTimesheet(ts);
-      setCrewSlots(new Map(slots.map((s) => [slotKey(s.employeeKey, s.eventDate, s.shiftId), s])));
+      setCrewSlots(crewByPersonDay(slots));
 
       // Which work day should the kiosk open on?
       //
@@ -315,12 +312,13 @@ export default function TimeClockPage() {
 
   /** The crew assignment behind a timesheet row, if one matches. */
   const slotFor = useCallback((r: TimeEntry): JobCrewSlot | null =>
-    crewSlots.get(slotKey(r.employeeKey, r.workDate, r.shiftId)) ?? null, [crewSlots]);
+    crewSlotForRow(crewSlots.get(personDayKey(r.employeeKey, r.workDate)), r.shiftId), [crewSlots]);
 
   /** Planned window text per block: ["8:00 AM – 1:00 PM", ""]. */
   const plannedFor = useCallback((d: PersonDay): [string, string] => {
-    const s = mergePlannedSlots(slotFor(d.main), slotFor(lineTwoEntry(d)));
-    if (!s) return ["", ""];
+    const crew = crewSlots.get(personDayKey(d.main.employeeKey, d.main.workDate));
+    if (!crew) return ["", ""];
+    const s = crewDayPlan(crew);
     // Same resolver as the printed documents, kept by block (#77: "(+1)").
     const [b1, b2] = plannedBlocks(
       { plannedIn1: s.plannedIn1 ?? undefined, plannedOut1: s.plannedOut1 ?? undefined,
@@ -329,7 +327,7 @@ export default function TimeClockPage() {
         startTime2: s.startTime2 ?? undefined, endTime2: s.endTime2 ?? undefined },
     );
     return [b1 ? kioskRangeText(b1) : "", b2 ? kioskRangeText(b2) : ""];
-  }, [slotFor]);
+  }, [crewSlots]);
 
   /** #106: what a row is missing before anyone may punch on it. */
   const roleGaps = useCallback((r: TimeEntry): string[] => {
