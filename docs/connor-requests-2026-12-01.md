@@ -122,7 +122,47 @@ Migration `20261204a_linked_timesheet_entries.sql` is on dev only. Decisions mad
 
 ## #126 — Coordinator spreadsheet: use the format they actually use
 
-**Ask:** The coordinators work from their own spreadsheet, not the one AOS exports. They key it into Timekeeping by hand, without hours. Replace our coordinator spreadsheet import/export with their format.
+### Decided 2026-12-05 (John): built together with Assigned Crew two lines
+
+We're trying to get the coordinators to use **Assigned Crew** as their main place until the job starts, so it must look and work like Timekeeping, and the spreadsheet must use their layout. **Same features as today's spreadsheet** (`docs/crew-roster-spreadsheet-spec.md`), in their layout. **Every role and shift is a dropdown from the job**, never free text.
+
+#### Assigned Crew: same as Timekeeping
+
+- **Two lines per person per day**, the same as Timekeeping: line 2's position, specialty and shift follow line 1 until changed. All three the same → one `job_request_assignments` row; any one different → a second row linked to the first. Changing it back folds it.
+- **Same database rules as `timesheet_entries`** (`linked_to_id`, `same_day_ok`): one main row per day + person, at most one linked row, no chains, the linked row has the same day and person and differs in position, specialty or shift, deleting the main row deletes the linked one. The old unique index `(day, shift, person)` is replaced, so two positions on the **same** shift becomes possible. A third shift or position in a day is refused.
+- **Planned times:** line 1 holds In/Out 1 on the main row, line 2 holds In/Out 2 on the linked row, the same split as the timesheet. A single row keeps both pairs (a split shift in one role).
+- **Shared per person:** name, Confirmed and Notes show once and live on the main row.
+- **Same tools as Timekeeping:** find a name, position filter, sort, drag (handle, arrow keys, ⤒), move to another day, copy previous day, and adding someone already on the day is refused and points to their entry. Sorting and row order use the existing `sort_order`.
+- **Staffing counts are unchanged:** each line fills one seat for its own role and shift.
+- **Add Crew from Job** copies main → main and linked → linked, so `mergePlannedSlots` goes away and no planned break is lost.
+- **Crew Schedule, sign-in sheet, Time Clock and Job Health** list the person once, with both parts.
+- **Existing data:** a person on exactly two shifts in a day is linked into one person by the migration. Three or more in a day are listed for John before anything is changed (needs a read-only count on prod).
+
+#### Spreadsheet: their layout, today's features
+
+**Layout** (from the sample):
+- **One tab per job day**, named `MMDD`.
+- **Column A info block:** venue and address, Date, Request (one line per role with its count, from requirements or the quote), Call Time.
+- **Crew table from column B:** `Count` (restarts at 1 for each role), `Position`, `Specialty`, `Shift`, `First Name`, `Last Name`, `Phone`, `In`, `Out`, `Reminder Sent`, `Confirmed`, `Notes`, `Status`, then hidden ids. People are grouped by role, with a blank row between groups, as they do it.
+- **Two roles in a day = two rows**, one under each role, as they already do (sample, 11/22: Chris Davis under Fork and under Stagehand). The import pairs them: the first row is line 1, the second is line 2. A third row for the same person that day is refused in Status.
+
+**Kept from today's file:**
+- Choice of **requirements or the active quote** as the source of the open seats. Open seats export as rows with no name.
+- **Dropdowns:** Position, Specialty that cascades from Position (from the job's rate card plus roles the job already uses), and Shift from the job's shifts. Names come from a dropdown of the **Employees** tab (active people within 100 miles of the venue, plus anyone already assigned). First Name, Last Name and Phone fill in from the chosen name.
+- **Adding a new person** on the Employees tab, with the "Did you mean" link-or-create step on import.
+- **Contact updates** (phone, email, address) offered with checkboxes on import, never clearing a value.
+- **Job-identity guard** (hidden stamp) and **hidden ids** on every row, plus a hidden day id on every day tab. The date comes from that id, not from the Date cell.
+- **Status column and re-export loop:** loaded, skipped (and why), over- and under-staffed for each role and shift.
+- **Import deletes** assignments no longer in the file. Row order on a tab becomes the order on Assigned Crew.
+- **Planned In/Out** saved per person when they differ from the day (v2.19.0 behavior).
+
+**Changed:**
+- **Gone:** the single `Crew` tab and the `Job Info` tab. The info block on each day tab replaces both.
+- **Kept:** `Employees` and `Valid Roles`, as the dropdown sources.
+- **Ignored on import:** tabs without an AOS day id, such as their own scratch tabs (`Riggers`, `Master List`).
+- **Reminder Sent** is a new yes/no on the assignment, so it survives a re-export.
+
+**Ask (original):** The coordinators work from their own spreadsheet, not the one AOS exports. They key it into Timekeeping by hand, without hours. Replace our coordinator spreadsheet import/export with their format.
 
 **Sample:** `AES_HOU_26112329.xlsx` (John's Downloads, 2026-12-01; Daikin Park, Houston, 11/19–11/30). Not copied into the repo because it has phone numbers.
 
