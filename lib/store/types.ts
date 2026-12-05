@@ -580,9 +580,15 @@ export type JobRequestAssignment = {
   employeeKey?: string;
   positionId?: string;
   specialtyId?: string;
-  /** Optional shift scope. NULL = "any shift / unspecified". An employee can
-   *  appear once per (day, shift) — DB unique index enforces. */
+  /** Optional shift scope. NULL = "any shift / unspecified". */
   shiftId?: string;
+  /** Set on a line-2 row only: the person's main assignment that day. A person
+   *  has one main row per day, plus at most one linked row when line 2's
+   *  position, specialty or shift differs (#125/#126, migration 20261205a).
+   *  Name, Confirmed, Notes and Reminder Sent live on the main row. */
+  linkedToId?: string | null;
+  /** The coordinator sent this person a reminder (spreadsheet column). */
+  reminderSent?: boolean;
   confirmed: boolean;
   notes?: string;
   sortOrder: number;

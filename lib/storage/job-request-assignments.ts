@@ -17,6 +17,8 @@ function rowToAssignment(r: any): JobRequestAssignment {
     positionId: r.position_id ?? undefined,
     specialtyId: r.specialty_id ?? undefined,
     shiftId: r.shift_id ?? undefined,
+    linkedToId: r.linked_to_id ?? null,
+    reminderSent: !!r.reminder_sent,
     confirmed: !!r.confirmed,
     notes: r.notes ?? undefined,
     sortOrder: r.sort_order ?? 0,
@@ -35,6 +37,8 @@ function assignmentToRow(a: JobRequestAssignment): Record<string, unknown> {
     position_id: a.positionId || null,
     specialty_id: a.specialtyId || null,
     shift_id: a.shiftId || null,
+    linked_to_id: a.linkedToId || null,
+    reminder_sent: !!a.reminderSent,
     confirmed: !!a.confirmed,
     notes: a.notes || null,
     sort_order: a.sortOrder ?? 0,
@@ -84,6 +88,33 @@ export async function upsertAssignment(a: JobRequestAssignment): Promise<JobRequ
   return rowToAssignment(data);
 }
 
+/**
+ * Save one person's day: delete the linked row a fold removed, then write the
+ * remaining row(s) in ONE statement, main first. The database checks that the
+ * two rows agree at the end of the statement, so changing the person or the
+ * role on both rows never trips over a half-saved pair.
+ */
+export async function savePersonDayAssignments(
+  rows: JobRequestAssignment[], removedId?: string | null,
+): Promise<JobRequestAssignment[]> {
+  if (removedId) await deleteAssignment(removedId);
+  if (rows.length === 0) return [];
+  const { data, error } = await supabase
+    .from("job_request_assignments")
+    .upsert(rows.map(assignmentToRow), { onConflict: "id" })
+    .select();
+  if (error) throw error;
+  return (data ?? []).map(rowToAssignment);
+}
+
+/** Write the order of a day's rows (sort_order only). */
+export async function saveAssignmentOrder(rows: Array<{ id: string; sortOrder: number }>): Promise<void> {
+  await Promise.all(rows.map(async (r) => {
+    const { error } = await supabase.from("job_request_assignments").update({ sort_order: r.sortOrder }).eq("id", r.id);
+    if (error) throw error;
+  }));
+}
+
 export async function deleteAssignment(id: string): Promise<void> {
   const { error } = await supabase.from("job_request_assignments").delete().eq("id", id);
   if (error) throw error;
@@ -108,15 +139,17 @@ export type JobCrewSlot = {
   plannedOut2: string | null;
   shiftId: string | null;
   shiftLabel: string | null;
+  /** Line 2 of a person's day (a second role): the main assignment's id. */
+  linkedToId: string | null;
+  sortOrder: number;
   positionId: string | null;
   specialtyId: string | null;
   employeeKey: string | null;
 };
 
 /** Load every per-day crew assignment for a job_request, joined with the
- *  day's event_date / times and the shift label. Sorted by date then shift
- *  then sort_order so the resulting TimeEntry rows come out in a useful
- *  order. */
+ *  day's event_date / times and the shift label. Sorted by date then the
+ *  Assigned Crew order, so timesheet rows come out in the same order. */
 export async function loadJobCrewSlots(jobRequestId: string): Promise<JobCrewSlot[]> {
   const { data: days, error: dayErr } = await supabase
     .from("job_request_days")
@@ -142,7 +175,7 @@ export async function loadJobCrewSlots(jobRequestId: string): Promise<JobCrewSlo
   const dayIds = (days as any[]).map((d) => d.id);
   const { data: aRows, error: aErr } = await supabase
     .from("job_request_assignments")
-    .select("id, job_request_day_id, shift_id, position_id, specialty_id, employee_key, sort_order, planned_in1, planned_out1, planned_in2, planned_out2")
+    .select("id, job_request_day_id, shift_id, position_id, specialty_id, employee_key, linked_to_id, sort_order, planned_in1, planned_out1, planned_in2, planned_out2")
     .in("job_request_day_id", dayIds)
     .order("sort_order", { ascending: true });
   if (aErr) throw aErr;
@@ -163,12 +196,13 @@ export async function loadJobCrewSlots(jobRequestId: string): Promise<JobCrewSlo
       plannedOut2: r.planned_out2 ?? null,
       shiftId: r.shift_id ?? null,
       shiftLabel: r.shift_id ? (shiftMap.get(r.shift_id) ?? null) : null,
+      linkedToId: r.linked_to_id ?? null,
+      sortOrder: r.sort_order ?? 0,
       positionId: r.position_id ?? null,
       specialtyId: r.specialty_id ?? null,
       employeeKey: r.employee_key ?? null,
     };
-  }).sort((a, b) =>
-    a.eventDate.localeCompare(b.eventDate)
-    || (a.shiftLabel ?? "").localeCompare(b.shiftLabel ?? "")
-  );
+  // Date, then the order on Assigned Crew (stable within a day). Linked rows
+  // are paired with their main row by the caller, wherever they sort.
+  }).sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.sortOrder - b.sortOrder);
 }
