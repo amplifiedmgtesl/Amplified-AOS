@@ -69,12 +69,28 @@ export function dayHours<T extends Hours>(d: Paired<T>): Hours {
   };
 }
 
-// DAILY RULES (open — John is asking Connor, see docs/connor-requests-2026-12-01.md).
+// DAILY RULES (Connor answered 12/06: keep these as the default, with
+// overrides; see docs/connor-requests-2026-12-01.md).
 // Today: overtime is worked out per stored row (computeTimeEntry), and the
 // 5-hour minimum per shift, or per position when the job has no shifts
 // (applyDailyRulesToCandidates in lib/store/payroll.ts). Splitting line 2 off
 // therefore behaves exactly like the two separate rows people had before. If
 // Connor wants the day treated as one, those two places are what changes.
+
+/** The key payroll's 5-hour minimum groups by: the shift, else the position
+ *  (keyOf in applyDailyRulesToCandidates — keep the two in step). */
+export function payGroupKey(r: { shiftId?: string | null; position?: string | null }): string {
+  return r.shiftId || r.position || "";
+}
+
+/** True when the day's two lines each get their own 5-hour minimum, so the
+ *  "No 5hr min" waiver can be set per line. Two lines in one pay group share
+ *  one minimum: waiving either waives it for both, so they get one box. */
+export function linesPaySeparately<T extends { shiftId?: string | null; position?: string | null }>(
+  d: Paired<T>,
+): boolean {
+  return !!d.linked && payGroupKey(d.main) !== payGroupKey(d.linked);
+}
 
 export function hasTime(r: Times): boolean {
   return !!(r.timeIn1 || r.timeOut1 || r.timeIn2 || r.timeOut2);

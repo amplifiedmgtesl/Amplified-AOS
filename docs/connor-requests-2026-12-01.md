@@ -99,6 +99,15 @@ Doesn't block building on dev. **Needed before prod**, because changing a dropdo
 3. Daily overtime: the whole day together, or each half alone? Same for pay and billing?
 4. Does anyone work three positions or shifts in one day on one job? This design holds two.
 
+**Connor's answers (email, 2026-12-06):**
+1. Two shifts: a 5-hour minimum per shift (what AOS does).
+2. Two positions: case by case. Sometimes two minimums; sometimes the minimum is met on the first position and the second is paid actual hours.
+3. Overtime: normally per shift, not the whole day, but sometimes the whole day. "We always pay how we bill."
+4. Three in a day: incredibly rare, but possible.
+5. Day rate on both halves: normally half a day rate per position, within the 10 hours (or agreed length). Case by case.
+
+**John (12/06):** keep today's rules as the default and make sure Connor can override. Before prod: **No 5hr min** can be ticked per line when the two lines are in different pay groups (different shift, or different position on a job without shifts), so line 2 can be paid actual hours. Lines in one pay group share one minimum and keep one box. After prod: a whole-day overtime override, half day rates in payroll, a third role in a day. Invoice lines can already be edited by hand and keep the edit on refresh.
+
 ### Built 2026-12-04 (branch `feature/one-entry-per-day`, not on prod)
 
 Migration `20261204a_linked_timesheet_entries.sql` is on dev only. Decisions made while building:

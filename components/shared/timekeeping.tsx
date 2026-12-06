@@ -23,7 +23,7 @@ import { resolvePlannedTimes } from "@/lib/jobs/planned-times";
 import { nextDayFlags, PRINT_SORT_LABEL, sortForPrint, type PrintSort } from "@/lib/jobs/print-format";
 import {
   copyDays, dayHours, dayLocked, dayStatus, dayTimes, editRole, editShared, editTimes, entriesOf, findPersonOnDay,
-  flattenDays, hasTime, lineTwoEntry, movePerson, pairEntries, personDayKey, replaceDay, workedEntries,
+  flattenDays, hasTime, lineTwoEntry, linesPaySeparately, movePerson, pairEntries, personDayKey, replaceDay, workedEntries,
   type EditContext, type EditResult, type PersonDay, type RolePatch,
 } from "@/lib/timekeeping/person-day";
 import { startRowDrag } from "@/lib/timekeeping/row-drag";
@@ -649,10 +649,11 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
   // exactly the rows that need it. Local state is updated directly and the
   // single column is written on its own.
   const [exemptSavingIds, setExemptSavingIds] = useState<Set<string>>(new Set());
-  function setDayPayrollExempt(d: PersonDay, exempt: boolean) {
+  // Both halves of the day unless one line is named; a half already in a
+  // payroll run is fixed.
+  function setDayPayrollExempt(rows: TimeEntry[], exempt: boolean) {
     if (!timesheet) return;
-    // Both halves of the day; a half already in a payroll run is fixed.
-    for (const { id } of entriesOf(d).filter((r) => !r.payrollRunId)) {
+    for (const { id } of rows.filter((r) => !r.payrollRunId)) {
       const applyLocal = (value: boolean) => setTimesheet((ts) => ts
         ? { ...ts, rows: ts.rows.map((r) => r.id === id ? { ...r, payrollDailyRulesExempt: value } : r) }
         : ts);
@@ -2046,7 +2047,6 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                       };
                       const rateTbd = entriesOf(d).some((r) => r.totalHours > 0
                         && !((r.specialtyId ? rateCardBySpecialty.get(r.specialtyId)?.hourly : undefined) ?? r.billStdRate));
-                      const inPayroll = entriesOf(d).find((r) => r.payrollRunId)?.payrollRunId;
 
                       return (
                     <tbody
@@ -2152,21 +2152,31 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                           {/* Payroll 5-hour-minimum exemption (20260804a). Editable
                               while approved — it's usually set after the fact —
                               and fixed once the entry is in a payroll run. */}
-                          <label
-                            className="exempt"
-                            style={inPayroll ? { color: "#999", cursor: "not-allowed" } : undefined}
-                            title={inPayroll
-                              ? `Locked by payroll run ${inPayroll} — its hours are already calculated. Void the run to change this.`
-                              : "Worker arrived late and forfeits the 5-hour minimum. Pays exact hours worked — no minimum."}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={entriesOf(d).every((r) => r.payrollDailyRulesExempt)}
-                              disabled={entriesOf(d).every((r) => r.payrollRunId) || entriesOf(d).some((r) => exemptSavingIds.has(r.id))}
-                              onChange={(e) => setDayPayrollExempt(d, e.target.checked)}
-                            />
-                            No 5hr min
-                          </label>
+                          {/* Lines in different pay groups each get their own
+                              minimum, so each gets its own box (12/06, Connor:
+                              minimum met on line 1, actual hours on line 2). */}
+                          {(() => {
+                            const groups = linesPaySeparately(d) ? [[d.main], [d.linked!]] : [entriesOf(d)];
+                            const box = (rows: TimeEntry[], label: string, text: string) => (
+                              <label key={rows[0].id} className="exempt"
+                                style={rows.every((r) => r.payrollRunId) ? { color: "#999", cursor: "not-allowed" } : undefined}
+                                title={rows.every((r) => r.payrollRunId)
+                                  ? `Locked by payroll run ${rows[0].payrollRunId} — its hours are already calculated. Void the run to change this.`
+                                  : "Pays exact hours worked — no 5-hour minimum (late arrival, or the minimum was already met on the other line)."}>
+                                <input
+                                  type="checkbox"
+                                  checked={rows.every((r) => r.payrollDailyRulesExempt)}
+                                  disabled={rows.every((r) => r.payrollRunId) || rows.some((r) => exemptSavingIds.has(r.id))}
+                                  onChange={(e) => setDayPayrollExempt(rows, e.target.checked)}
+                                  aria-label={label}
+                                />
+                                {text}
+                              </label>
+                            );
+                            return groups.length === 1
+                              ? box(groups[0], "No 5hr min", "No 5hr min")
+                              : <span className="exempt">No 5hr min {groups.map((rows, n) => box(rows, `No 5hr min, line ${n + 1}`, String(n + 1)))}</span>;
+                          })()}
                           {!hideBillAlways && main.employeeKey && (status === "planned" || status === "no_show") && (
                             <button type="button" className="secondary" disabled={!!busyBatch} onClick={() => void toggleNoShow(d)}>
                               {status === "no_show" ? "Undo No Show" : "No Show"}

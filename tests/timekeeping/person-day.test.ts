@@ -4,7 +4,7 @@ import { blankTimeEntry, computeTimeEntry } from "@/lib/store/timekeeping";
 import {
   copyDays, dayHours, dayLocked, dayStatus, dayTimes, editRole, editShared, editTimes, entriesOf,
   findPersonOnDay, flattenDays, movePerson, pairEntries, replaceDay, sameRole,
-  workedEntries, type EditContext, type PersonDay,
+  workedEntries, linesPaySeparately, payGroupKey, type EditContext, type PersonDay,
 } from "@/lib/timekeeping/person-day";
 
 const row = (id: string, patch: Partial<TimeEntry> = {}): TimeEntry => computeTimeEntry({
@@ -206,5 +206,22 @@ describe("order", () => {
   });
   it("replaceDay keeps the place", () => {
     expect(ids(replaceDay(rows, "b", single(row("b", { lastName: "Y" }))))).toEqual(["a", "b", "c", "z"]);
+  });
+});
+
+describe("linesPaySeparately — one No 5hr min box or one per line", () => {
+  const row = (shiftId: string, position: string) => ({ shiftId, position });
+  it("one line: one box", () => {
+    expect(linesPaySeparately({ main: row("s1", "Rigger"), linked: null })).toBe(false);
+  });
+  it("two shifts: each line has its own minimum", () => {
+    expect(linesPaySeparately({ main: row("s1", "Rigger"), linked: row("s2", "Rigger") })).toBe(true);
+  });
+  it("two positions on the same shift share one minimum", () => {
+    expect(linesPaySeparately({ main: row("s1", "Rigger"), linked: row("s1", "Stagehand") })).toBe(false);
+  });
+  it("no shifts: the position decides, as payroll does", () => {
+    expect(linesPaySeparately({ main: row("", "Rigger"), linked: row("", "Stagehand") })).toBe(true);
+    expect(payGroupKey({ shiftId: null, position: "Rigger" })).toBe("Rigger");
   });
 });

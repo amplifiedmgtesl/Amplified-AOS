@@ -303,6 +303,8 @@ A time past midnight shows a small **+1**, meaning the next day.
 
 **Two positions or shifts in one day.** Everyone has two lines. Line 2 has the same position, specialty and shift as line 1 until you change it. If someone worked one job in the morning and another in the afternoon, change them on line 2 and enter the second times there. Don't add the person again: each person can only be on a day once.
 
+**No 5hr min.** Tick it to pay the exact hours worked, with no 5-hour minimum (for example, someone who arrived late). When line 2 is a different shift, or a different position on a job without shifts, each line has its own minimum and its own box, **1** and **2**. Tick **2** alone when the minimum was already met on line 1. Once the day is in a payroll run, the box is locked.
+
 **Finding people.** Type in **Find a name**, choose a position, or change the sort. The printed sheet always includes everyone.
 
 **Putting people in your own order.** With **My order** chosen and nothing filtered, drag the handle beside a name up or down, or click **⤒** to send them to the top of the day. The order is saved for everyone.
