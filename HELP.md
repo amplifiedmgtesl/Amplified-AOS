@@ -44,7 +44,9 @@ If this guide mentions a button you don't see, it belongs to another role.
 **What it's for:** seeing every job laid out by date.
 
 - Switch between **Month** and **Day** with the buttons at the top, and use **Prev** / **Next** to move through time. Click a day's number to see that day.
+- A job shows on **each of its days** (from Daily Requirements), with that day's times.
 - **Hover** over a job for a quick summary. **Click** it to open its profile, where you can add **Job Notes** and files, open the venue in **Google Maps**, or add it to your **Google Calendar**.
+- **Add to Google Calendar** on a job asks **This day** or **All N days**. All days downloads one file with an event for each day; open it to add them.
 - **+ Add Event** adds something that isn't a job, such as a meeting or a payroll date. These show in green. Click one to change it, delete it, or add it to Google Calendar.
 - **Download for Google Calendar** makes one file with every event showing. To load it, open Google Calendar on a computer, go to **Settings → Import & export → Import**, and choose the file.
 
@@ -154,6 +156,8 @@ Status doesn't change by itself. Update it as the job moves along.
 
 If a day has separate calls (for example Load In, Show Call, Strike), open the **Shifts** tab, type a label and click **Add Shift** for each one. Do this before assigning crew. When a job has two or more shifts, every crew member must be put on a shift.
 
+Give each shift a **Start** and **End** time. Picking that shift for someone on Assigned Crew fills in those times, so you don't type them again.
+
 ### Attachments {#attachments}
 
 Click **+ Upload File(s)**, choose the files and pick a **Type** for each. Anyone working the job can open them from here.
@@ -171,8 +175,8 @@ This tab checks the job automatically and lists anything that needs fixing. See 
 **Adding the days**
 
 1. Open the job and go to **Daily Requirements**.
-2. Click **+ Add Day**.
-3. Set the **Date**, **Call Time**, **Start Time** and **End Time**.
+2. Click **+ Add Day**, fill in the **Date**, **Start Time** and **End Time**, and click **Add**.
+3. Set the **Call Time** if it differs from the start.
 4. If the crew works, takes a meal break, then works again, enter the second stretch in **2nd Start** and **2nd End**.
 5. Set **Rate**: **Hourly** (the default) pays crew by the clock. **Day Rate** pays each worker a flat block of hours for the day, however long they actually work. Enter that block in **Day Rate Hrs**; it starts at the day's **Exp Hrs**, but changing Exp Hrs later never changes pay.
 6. Add a note if it helps (for example "Load-in day").
@@ -235,11 +239,17 @@ This tab checks the job automatically and lists anything that needs fixing. See 
 
 **Two positions or shifts in one day.** Everyone has two lines, the same as Timekeeping. Line 2 has the same position, specialty and shift as line 1 until you change it. If someone works one role and then another, change line 2 and put the second times there. Each line fills its own seat. Don't add the person twice: each person can be on a day only once.
 
+**Line order.** The line that starts first is always line 1. If line 2 is set to start earlier (for example a 9:30 PM call before a 4:00 AM call the next morning), the two lines swap.
+
 **Order.** Drag a person by the handle to move them, or use **⤒** to send them to the top. **📅** moves a person to another day.
+
+**Name, line, Position and Specialty stay in view** when you scroll the table sideways.
 
 **Planned times**
 
 - Under each person you'll see their planned times. **Grey** times are the day's normal times from Daily Requirements; you don't need to type anything if they're working the normal day.
+- Picking a **Shift** that has its own times fills them in for that line.
+- Times can't be typed until the line has its **Position**, **Specialty** (if the position has them) and **Shift** (if the job has shifts). The missing one says **— required —**.
 - If someone is starting or finishing at a different time, type over their times. They turn **dark** to show they're specific to that person.
 - **↺** puts the person back on the day's normal times.
 - If a day says **Planned day window: none set**, the day has no times yet. Add them on Daily Requirements.
@@ -247,6 +257,9 @@ This tab checks the job automatically and lists anything that needs fixing. See 
 **Rosters.** **Export Roster** downloads the crew as a spreadsheet for the coordinators; **Import Roster** brings their edits back in.
 
 - There's one tab per day, named by the date (0703 is July 3). Column A has the venue, the date, what's requested and the call time.
+- The second line of every tab says where the seats came from: **Seats from quote …** or **Seats from the job requirements**.
+- Quote seats have no shift, so anyone in that position and specialty fills them, whatever their shift.
+- The tabs print landscape, one page wide, with the header row on every page.
 - The crew is grouped by role, one row per seat. Someone with two roles that day has two rows, and comes back in as line 1 and line 2.
 - Position, Specialty, Shift, Employee, Reminder Sent and Confirmed are dropdowns. First Name, Last Name and Phone fill in from the Employee picked.
 - **In** and **Out** come back as that person's planned times for that line.
@@ -297,6 +310,10 @@ This tab checks the job automatically and lists anything that needs fixing. See 
 2. Click **Add Crew from Job**. Everyone on the job's Assigned Crew is brought in, one entry per person per day. Their times start **blank**.
 3. Using the sign-in sheet, enter each person's real **In** and **Out** on line 1. If they came back after a break, enter their second In and Out on line 2.
 4. If someone worked who wasn't on the plan, click **+ Add Crew Member** and add them.
+
+**Meal.** Choose **None** or **60**. A meal of 30 minutes or less is paid, so leave it at **None**; choose **60** only for a 1-hour unpaid break.
+
+**Add Crew from Job** puts new people in the same order as Assigned Crew and says how many it added.
 5. If the crew clocked in at the **Time Clock**, their times are already filled in. Check them.
 
 A time past midnight shows a small **+1**, meaning the next day.
@@ -379,6 +396,7 @@ It opens full screen in its own tab, signed in as you. The crew don't need login
 - A shift that runs past midnight stays on the day it started.
 - Someone working two positions or shifts appears once. Their second one goes with **Time In 2** and **Time Out 2**.
 - **Punch NOT recorded**: the time didn't save. Write it down and enter it on Timekeeping.
+- A greyed-out punch button can't be used yet (for example **Time Out 1** before **Time In 1**).
 - **No position set — see your crew leader**: that person's entry needs its position, specialty or shift. The crew leader fixes it on Timekeeping, then the person can clock in.
 
 ## After the job: reports and review {#reports}
