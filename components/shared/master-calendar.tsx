@@ -8,6 +8,45 @@ import { deleteEventById, loadEventProfiles, saveEventProfile, upsertManualEvent
 import { supabase } from "@/lib/supabase/client";
 import type { CalendarEvent } from "@/lib/store/types";
 import { formatClock } from "@/lib/time-utils";
+import { expandJobDays, jobIdOf, type JobDay, type ShownEvent } from "@/lib/calendar/job-days";
+
+const DAY_COLS = "job_request_id, event_date, start_time, end_time, start_time2, end_time2";
+const toJobDay = (r: any): JobDay => ({
+  jobRequestId: r.job_request_id, eventDate: r.event_date,
+  startTime: r.start_time, endTime: r.end_time, startTime2: r.start_time2, endTime2: r.end_time2,
+});
+
+/** #15: Add to Google for a job day asks "This day" or "All N days"; all days
+ *  is one calendar file with an event per day (Google's link adds only one). */
+function GoogleAdd({ day, all }: { day: ShownEvent; all: CalendarEvent | undefined }) {
+  const [open, setOpen] = useState(false);
+  const [allDays, setAllDays] = useState<ShownEvent[] | null>(null);
+  const jobId = all ? jobIdOf(all) : undefined;
+  if (!day.jobEventId || !all || !jobId) {
+    return <a className="badge" href={googleCalendarLink(day)} target="_blank" rel="noreferrer">Add to Google Calendar</a>;
+  }
+  async function toggle() {
+    const next = !open;
+    setOpen(next);
+    if (next && !allDays) {
+      const { data } = await supabase.from("job_request_days").select(DAY_COLS).eq("job_request_id", jobId).order("event_date");
+      setAllDays(expandJobDays([all!], (data ?? []).map(toJobDay)));
+    }
+  }
+  return (
+    <span style={{ display: "inline-flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+      <button type="button" className="badge" onClick={toggle} aria-expanded={open}>Add to Google Calendar ▾</button>
+      {open && <>
+        <a className="badge" href={googleCalendarLink(day)} target="_blank" rel="noreferrer">This day</a>
+        <button type="button" className="badge" disabled={!allDays || allDays.length < 2}
+          title="Downloads one calendar file with every day. Open it to add them all."
+          onClick={() => allDays && downloadIcs(allDays, (all!.eventName || "job").replace(/[^\w-]+/g, "-"))}>
+          {allDays ? `All ${allDays.length} days` : "All days…"}
+        </button>
+      </>}
+    </span>
+  );
+}
 
 const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 function pad(n: number) { return String(n).padStart(2, "0"); }
@@ -98,7 +137,7 @@ function EventForm({ draft, onChange, onSave, onDelete, onClose, saved }: {
   );
 }
 
-function HoverCard({ e, onOpen, onDelete }: { e: CalendarEvent; onOpen: () => void; onDelete: () => void }) {
+function HoverCard({ e, job, onOpen, onDelete }: { e: ShownEvent; job: CalendarEvent | undefined; onOpen: () => void; onDelete: () => void }) {
   return (
     <div className="hover-card" style={{ display: "block" }} onClick={(evt) => evt.stopPropagation()}>
       <strong>{eventTitle(e)}</strong>
@@ -113,7 +152,7 @@ function HoverCard({ e, onOpen, onDelete }: { e: CalendarEvent; onOpen: () => vo
       {e.googleMapsLink ? <div className="muted" style={{ marginTop: 6, wordBreak: "break-all" }}>{e.googleMapsLink}</div> : null}
       <div className="action-row" style={{ marginTop: 10 }}>
         <button className="secondary" onClick={onOpen}>{isNonJob(e) ? "Edit" : "Open Job Profile"}</button>
-        <a className="badge" href={googleCalendarLink(e)} target="_blank" rel="noreferrer">Add to Google Calendar</a>
+        <GoogleAdd day={e} all={job} />
         <button className="secondary" onClick={onDelete}>Delete</button>
       </div>
     </div>
@@ -129,6 +168,10 @@ export default function MasterCalendar() {
   const events = useMemo(() => combinedCalendarEvents(), [refreshKey]);
   const [selectedEventId, setSelectedEventId] = useState("");
   const selectedEvent = events.find((e) => e.id === selectedEventId) || null;
+  // #15: the job day that was clicked, for "This day".
+  const [selectedDay, setSelectedDay] = useState<ShownEvent | null>(null);
+  const [jobDays, setJobDays] = useState<JobDay[]>([]);
+  const jobById = useMemo(() => new Map(events.map((e) => [e.id, e])), [events]);
   const profiles = loadEventProfiles();
   const [clients, setClients] = useState<{ id: string; name: string }[]>([]);
   const [clientIdDraft, setClientIdDraft] = useState("");
@@ -143,21 +186,32 @@ export default function MasterCalendar() {
   const [profileNotesDraft, setProfileNotesDraft] = useState("");
 
   const monthDays = monthMatrix(current);
+  // #15: the job days in the weeks on screen (and the picked day), so each job
+  // shows on every day it runs.
+  const rangeFrom = toDateKey(monthDays[0]) < selectedDate ? toDateKey(monthDays[0]) : selectedDate;
+  const rangeTo = toDateKey(monthDays[41]) > selectedDate ? toDateKey(monthDays[41]) : selectedDate;
+  useEffect(() => {
+    let cancelled = false;
+    supabase.from("job_request_days").select(DAY_COLS).gte("event_date", rangeFrom).lte("event_date", rangeTo)
+      .then(({ data }) => { if (!cancelled) setJobDays((data ?? []).map(toJobDay)); });
+    return () => { cancelled = true; };
+  }, [rangeFrom, rangeTo, refreshKey]);
+  const shownEvents = useMemo(() => expandJobDays(events, jobDays), [events, jobDays]);
   const monthEventsByDay = useMemo(() => {
-    const m = new Map<string, CalendarEvent[]>();
-    events.forEach((e) => {
+    const m = new Map<string, ShownEvent[]>();
+    shownEvents.forEach((e) => {
       const key = e.startDate || "";
       if (!m.has(key)) m.set(key, []);
       m.get(key)!.push(e);
     });
     return m;
-  }, [events]);
+  }, [shownEvents]);
 
   // "Showing" is the month or the day on screen, not every event ever saved.
   const monthKey = toDateKey(current).slice(0, 7);
-  const shownMonth = useMemo(() => events.filter((e) => (e.startDate || "").startsWith(monthKey)), [events, monthKey]);
+  const shownMonth = useMemo(() => shownEvents.filter((e) => (e.startDate || "").startsWith(monthKey)), [shownEvents, monthKey]);
   const defaultDate = () => { const today = toDateKey(new Date()); return today.startsWith(monthKey) ? today : `${monthKey}-01`; };
-  const dayEvents = useMemo(() => events.filter((e) => (e.startDate || "") === selectedDate), [events, selectedDate]);
+  const dayEvents = useMemo(() => shownEvents.filter((e) => (e.startDate || "") === selectedDate), [shownEvents, selectedDate]);
 
   const shown = mode === "day" ? dayEvents : shownMonth;
 
@@ -182,7 +236,9 @@ export default function MasterCalendar() {
     setRefreshKey((x) => x + 1);
   }
 
-  function openJobProfile(event: CalendarEvent) {
+  function openJobProfile(shownEvent: ShownEvent) {
+    setSelectedDay(shownEvent.jobEventId ? shownEvent : null);
+    const event = (shownEvent.jobEventId && jobById.get(shownEvent.jobEventId)) || shownEvent;
     if (isNonJob(event)) {
       const allDay = event.startTime === ALL_DAY;
       setHoveredEventId("");
@@ -275,7 +331,7 @@ export default function MasterCalendar() {
                       style={{ position: "relative" }}
                     >
                       {eventTitle(e)}
-                      {hoveredEventId === e.id ? <HoverCard e={e} onOpen={() => openJobProfile(e)} onDelete={() => handleDelete(e.id)} /> : null}
+                      {hoveredEventId === e.id ? <HoverCard e={e} job={e.jobEventId ? jobById.get(e.jobEventId) : undefined} onOpen={() => openJobProfile(e)} onDelete={() => handleDelete(e.jobEventId ?? e.id)} /> : null}
                     </div>
                   ))}
                   {items.length > 4 ? <div className="muted">+{items.length - 4} more</div> : null}
@@ -314,7 +370,7 @@ export default function MasterCalendar() {
                       <div><strong>{eventTitle(e)}</strong></div>
                       <div className="tiny">{e.venue || ""} {e.cityState ? `— ${e.cityState}` : ""}</div>
                       <div className="tiny">{timeText(e)}</div>
-                      {hoveredEventId === e.id ? <HoverCard e={e} onOpen={() => openJobProfile(e)} onDelete={() => handleDelete(e.id)} /> : null}
+                      {hoveredEventId === e.id ? <HoverCard e={e} job={e.jobEventId ? jobById.get(e.jobEventId) : undefined} onOpen={() => openJobProfile(e)} onDelete={() => handleDelete(e.jobEventId ?? e.id)} /> : null}
                     </div>
                   );
                 })}
@@ -395,7 +451,9 @@ export default function MasterCalendar() {
             <div className="action-row" style={{ marginTop: 16 }}>
               <button onClick={() => { saveSelectedProfile(null); if (isEditableSource(selectedEvent.source)) saveClientToEvent(); }}>Save Job Profile</button>
               {selectedEvent.googleMapsLink ? <a className="badge" href={selectedEvent.googleMapsLink} target="_blank" rel="noreferrer">Open Google Maps</a> : null}
-              <a className="badge" href={googleCalendarLink(selectedEvent)} target="_blank" rel="noreferrer">Add to Google Calendar</a>
+              {selectedDay && selectedDay.jobEventId === selectedEvent.id
+                ? <GoogleAdd day={selectedDay} all={selectedEvent} />
+                : <a className="badge" href={googleCalendarLink(selectedEvent)} target="_blank" rel="noreferrer">Add to Google Calendar</a>}
               <button className="secondary" onClick={() => handleDelete(selectedEvent.id)}>Delete Event</button>
             </div>
           </div>
