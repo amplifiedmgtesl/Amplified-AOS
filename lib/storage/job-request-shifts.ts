@@ -22,6 +22,8 @@ function rowToShift(r: any): JobRequestShift {
     label: r.label,
     sortOrder: r.sort_order ?? 0,
     isActive: r.is_active ?? true,
+    startTime: r.start_time || undefined,
+    endTime: r.end_time || undefined,
   };
 }
 
@@ -91,9 +93,11 @@ export async function createShift(
 /** Rename or reorder a shift. */
 export async function updateShift(
   shiftId: string,
-  patch: { label?: string; sortOrder?: number; isActive?: boolean },
+  patch: { label?: string; sortOrder?: number; isActive?: boolean; startTime?: string; endTime?: string },
 ): Promise<void> {
   const row: any = {};
+  if (patch.startTime !== undefined) row.start_time = patch.startTime || null;
+  if (patch.endTime   !== undefined) row.end_time   = patch.endTime || null;
   if (patch.label     !== undefined) row.label      = patch.label.trim();
   if (patch.sortOrder !== undefined) row.sort_order = patch.sortOrder;
   if (patch.isActive  !== undefined) row.is_active  = patch.isActive;

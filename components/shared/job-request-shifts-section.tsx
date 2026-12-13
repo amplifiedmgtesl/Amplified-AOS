@@ -9,6 +9,10 @@ import {
   deleteShift,
 } from "@/lib/storage/job-request-shifts";
 import type { JobRequestShift } from "@/lib/store/types";
+import { timeOptions } from "@/lib/store/timekeeping";
+import { formatClock } from "@/lib/time-utils";
+
+const TIMES = timeOptions();
 
 /**
  * Shift management for a job_request. Lives on the Job Request screen
@@ -80,6 +84,15 @@ export function JobRequestShiftsSection({
       await reload();
     } catch (err: any) {
       setMsg({ text: `Rename failed: ${err?.message ?? err}`, ok: false });
+    }
+  }
+
+  async function handleTimes(shift: JobRequestShift, patch: { startTime?: string; endTime?: string }) {
+    try {
+      await updateShift(shift.id, patch);
+      await reload();
+    } catch (err: any) {
+      setMsg({ text: `Save failed: ${err?.message ?? err}`, ok: false });
     }
   }
 
@@ -163,6 +176,8 @@ export function JobRequestShiftsSection({
               <tr>
                 <th style={{ width: 60 }}>Sort</th>
                 <th>Label</th>
+                <th style={{ width: 110 }} title="Picking this shift on Assigned Crew fills in these times">Start</th>
+                <th style={{ width: 110 }}>End</th>
                 <th style={{ width: 100 }}>Status</th>
                 {!readOnly && <th style={{ width: 180 }}>Actions</th>}
               </tr>
@@ -181,6 +196,16 @@ export function JobRequestShiftsSection({
                       />
                     )}
                   </td>
+                  {(["startTime", "endTime"] as const).map((k) => (
+                    <td key={k}>
+                      {readOnly ? (s[k] ? formatClock(s[k]!) : "—") : (
+                        <select aria-label={`${k === "startTime" ? "Start" : "End"} time, ${s.label}`} value={s[k] ?? ""}
+                          onChange={(e) => void handleTimes(s, { [k]: e.target.value })}>
+                          {TIMES.map((t) => <option key={t} value={t}>{t ? formatClock(t) : "—"}</option>)}
+                        </select>
+                      )}
+                    </td>
+                  ))}
                   <td>
                     <span className="badge">{s.isActive ? "Active" : "Inactive"}</span>
                   </td>

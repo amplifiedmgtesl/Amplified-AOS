@@ -295,3 +295,43 @@ export function placeInCrewOrder<R extends { workDate?: string | null; employeeK
   }
   return out;
 }
+
+// ─── #10 (dev test 12/13): keep the two lines in time order ──────────────────
+
+const clockMin = (t: string | null | undefined): number | null => {
+  const m = (t || "").match(/^(\d{1,2}):(\d{2})/);
+  return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+};
+/** Minutes from `from` to the next time the clock reads `to` (0–1439). */
+const gapMin = (from: number, to: number) => (to - from + 1440) % 1440;
+
+export type DayTimes = { startTime?: string | null; endTime?: string | null; startTime2?: string | null; endTime2?: string | null };
+
+/**
+ * Line 1 should be the block worked first. If line 2 actually comes first,
+ * swap the lines: position, specialty, shift and planned times all move
+ * together; the rows keep their ids, name, Confirmed, Notes and order.
+ *
+ * "Comes first" is decided by which order leaves the smaller gap between the
+ * blocks, so overnight work isn't swapped: 21:30–02:00 then 03:00–07:00 keeps
+ * its order (1 h gap vs 14.5 h), while 20:30–02:00 with 12:00–20:30 swaps
+ * (0 h gap the other way round). Each line uses its own planned times, else
+ * the day's (line 1 = the day's first block, line 2 = its second). Nothing
+ * moves unless both lines have a start and an end; a tie keeps the order.
+ */
+export function orderCrewLines(d: CrewDay, day: DayTimes): CrewDay {
+  const p = crewPlanned(d);
+  const in1 = p.plannedIn1 || day.startTime || "", out1 = p.plannedOut1 || day.endTime || "";
+  const in2 = p.plannedIn2 || day.startTime2 || "", out2 = p.plannedOut2 || day.endTime2 || "";
+  const [s1, e1, s2, e2] = [in1, out1, in2, out2].map(clockMin);
+  if (s1 == null || e1 == null || s2 == null || e2 == null) return d;
+  if (!(gapMin(e2, s1) < gapMin(e1, s2))) return d;
+  if (!d.linked) {
+    return { main: { ...d.main, plannedIn1: in2, plannedOut1: out2, plannedIn2: in1, plannedOut2: out1 }, linked: null };
+  }
+  const [r1, r2] = crewLines(d);
+  return {
+    main: { ...d.main, ...r2, plannedIn1: in2, plannedOut1: out2 },
+    linked: { ...d.linked, ...r1, plannedIn2: in1, plannedOut2: out1 },
+  };
+}

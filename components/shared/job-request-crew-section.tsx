@@ -27,7 +27,7 @@ import { LazyPick } from "./lazy-pick";
 import { startRowDrag } from "@/lib/timekeeping/row-drag";
 import { entriesOf } from "@/lib/timekeeping/person-day";
 import {
-  copyCrewDays, editCrewPlanned, editCrewRole, editCrewShared, findCrewOnDay,
+  copyCrewDays, editCrewPlanned, editCrewRole, editCrewShared, findCrewOnDay, orderCrewLines,
   moveCrewPerson, orderCrew, pairCrew, renumberCrew, replaceCrewDay,
   type CrewDay, type CrewEditResult, type CrewRolePatch, type PlannedPatch,
 } from "@/lib/timekeeping/crew-day";
@@ -365,8 +365,21 @@ export function JobRequestCrewSection({
     }
   }
   const newIdCtx = { newId: newAssignmentId };
-  const setRole = (d: CrewDay, line: 1 | 2, patch: CrewRolePatch) => saveDay(d.main.id, editCrewRole(d, line, patch, newIdCtx));
-  const setPlanned = (d: CrewDay, patch: PlannedPatch) => saveDay(d.main.id, { day: editCrewPlanned(d, patch), removedId: null });
+  // #10: after any role or time edit, line 1 is the block worked first.
+  const inOrder = (day: CrewDay) => orderCrewLines(day, days.find((x) => x.id === day.main.jobRequestDayId) ?? {});
+  const setRole = (d: CrewDay, line: 1 | 2, patch: CrewRolePatch) => {
+    const r = editCrewRole(d, line, patch, newIdCtx);
+    // #12: picking a shift that has default times fills that line's planned
+    // times; the person's times can still be changed afterwards.
+    const sh = patch.shiftId ? shifts.find((x) => x.id === patch.shiftId) : undefined;
+    const filled = sh && (sh.startTime || sh.endTime)
+      ? editCrewPlanned(r.day, line === 1
+        ? { ...(sh.startTime ? { plannedIn1: sh.startTime } : {}), ...(sh.endTime ? { plannedOut1: sh.endTime } : {}) }
+        : { ...(sh.startTime ? { plannedIn2: sh.startTime } : {}), ...(sh.endTime ? { plannedOut2: sh.endTime } : {}) })
+      : r.day;
+    return saveDay(d.main.id, { ...r, day: inOrder(filled) });
+  };
+  const setPlanned = (d: CrewDay, patch: PlannedPatch) => saveDay(d.main.id, { day: inOrder(editCrewPlanned(d, patch)), removedId: null });
   const setShared = (d: CrewDay, patch: Parameters<typeof editCrewShared>[1]) =>
     saveDay(d.main.id, { day: editCrewShared(d, patch), removedId: null });
 
@@ -895,6 +908,15 @@ export function JobRequestCrewSection({
                             const follows = (same: boolean) => line === 2 && same;
                             const tip = line === 2 && !off ? "Same as line 1 unless you change it" : undefined;
                             const spcOptions = r.positionId ? (specialtiesByPosition.get(r.positionId) ?? []) : [];
+                            // #11 (dev test 12/13): the same rule as Timekeeping and the
+                            // Time Clock — a person's line needs its position, its
+                            // specialty (when the position has them) and, on a job with
+                            // two or more shifts, its shift before times can be planned.
+                            const gaps = !main.employeeKey ? [] : [
+                              ...(!r.positionId ? ["position"] : []),
+                              ...(r.positionId && spcOptions.length > 0 && !r.specialtyId ? ["specialty"] : []),
+                              ...(showShift && !r.shiftId ? ["shift"] : []),
+                            ];
                             return (
                               <>
                                 <td className="c-line">{line}</td>
@@ -921,7 +943,8 @@ export function JobRequestCrewSection({
                                     value={r.specialtyId || ""}
                                     text={specialtyNameById.get(r.specialtyId || "") ?? ""}
                                     options={spcOptions}
-                                    blank="—"
+                                    blank={r.positionId && spcOptions.length > 0 ? "— required —" : "—"}
+                                    missing={!!main.employeeKey && gaps.includes("specialty")}
                                     disabled={off || !r.positionId}
                                     title={tip ?? (!r.positionId ? "Pick a position first" : undefined)}
                                     follows={follows((two.positionId || null) === (main.positionId || null) && (two.specialtyId || null) === (main.specialtyId || null))}
@@ -933,7 +956,8 @@ export function JobRequestCrewSection({
                                       value={r.shiftId || ""}
                                       text={shiftLabelById.get(r.shiftId || "") ?? ""}
                                       options={shifts.map((sh) => ({ id: sh.id, name: sh.label }))}
-                                      blank={line === 1 ? "— any —" : undefined}
+                                      blank={line === 1 ? "— required —" : undefined}
+                                      missing={gaps.includes("shift")}
                                       disabled={off} title={tip}
                                       follows={follows((two.shiftId || null) === (main.shiftId || null))}
                                       onChange={(v) => void setRole(p, line, { shiftId: v || undefined })} />
@@ -943,14 +967,14 @@ export function JobRequestCrewSection({
                                     Line 1 = In/Out 1 (the day's first block), line 2 =
                                     In/Out 2 (its second block). #39/#69: each field HOLDS
                                     the resolved time, grey when it's the day's. */}
-                                <td>
-                                  <PlannedTimeInput label={`Planned in, line ${line}, ${name}`} disabled={disabled}
+                                <td className={gaps.length ? "time-blocked" : undefined} title={gaps.length ? `Set ${gaps.join(", ")} first` : undefined}>
+                                  <PlannedTimeInput label={`Planned in, line ${line}, ${name}`} disabled={disabled || gaps.length > 0}
                                     stored={line === 1 ? main.plannedIn1 : two.plannedIn2}
                                     inherited={line === 1 ? d.startTime : d.startTime2}
                                     onChange={(v) => void setPlanned(p, line === 1 ? { plannedIn1: v } : { plannedIn2: v })} />
                                 </td>
-                                <td>
-                                  <PlannedTimeInput label={`Planned out, line ${line}, ${name}`} disabled={disabled}
+                                <td className={gaps.length ? "time-blocked" : undefined} title={gaps.length ? `Set ${gaps.join(", ")} first` : undefined}>
+                                  <PlannedTimeInput label={`Planned out, line ${line}, ${name}`} disabled={disabled || gaps.length > 0}
                                     stored={line === 1 ? main.plannedOut1 : two.plannedOut2}
                                     inherited={line === 1 ? d.endTime : d.endTime2}
                                     onChange={(v) => void setPlanned(p, line === 1 ? { plannedOut1: v } : { plannedOut2: v })} />

@@ -780,6 +780,9 @@ export type JobRequestShift = {
   label: string;
   sortOrder: number;
   isActive: boolean;
+  /** #12: default planned start / end ("HH:MM") for a line on this shift. */
+  startTime?: string;
+  endTime?: string;
 };
 
 export type Profile = {
