@@ -98,7 +98,7 @@ function PlannedTimeInput({
           onChange(v && v === inherited ? undefined : v);
         }}
         title={stored ? "This person's own time" : inherited ? "From the day's schedule" : undefined}
-        style={{ width: 92, flex: "0 0 auto", color: stored ? "#111" : "#9ca3af" }}
+        style={{ width: 118, flex: "0 0 auto", color: stored ? "#111" : "#9ca3af" }}
       />
       {stored && !disabled && (
         <button

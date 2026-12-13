@@ -1005,13 +1005,16 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
         // Already on the day: only a second role can still be added, on a free line 2.
         if (!crew.linked) continue;
         const d = here[0];
-        const hasRole = entriesOf(d).some((r) => shiftKey(r.shiftId) === shiftKey(crew.linked!.shiftId)
+        // A crew line with no shift matches the same position on any shift
+        // (shifts are often picked on the timesheet afterwards).
+        const hasRole = entriesOf(d).some((r) => (!crew.linked!.shiftId || shiftKey(r.shiftId) === shiftKey(crew.linked!.shiftId))
           && (r.positionId || null) === (crew.linked!.positionId || null));
         if (hasRole) continue;
         const free = here.length === 1 && !d.linked && !d.main.userId && !dayLocked(d)
           && !d.main.timeIn2 && !d.main.timeOut2 && missingRole(d.main).length === 0;
-        const next = free ? withLineTwo(d, crew.linked) : d;
-        if (next.linked) secondLines.push(next);
+        const next = free ? withLineTwo(d, crew.linked) : null;
+        // Only report line 2 as filled when it was actually filled just now.
+        if (next?.linked) secondLines.push(next);
         else notAdded.push(`${personName(d.main)}, ${crew.linked.eventDate}${crew.linked.shiftLabel ? `, ${crew.linked.shiftLabel}` : ""}`);
       }
       const notAddedNote = notAdded.length > 0

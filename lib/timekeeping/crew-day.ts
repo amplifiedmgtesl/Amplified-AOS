@@ -111,9 +111,11 @@ export type PlannedPatch = Partial<Pick<JobRequestAssignment, "plannedIn1" | "pl
 /** Type a planned time on a line. */
 export function editCrewPlanned(d: CrewDay, patch: PlannedPatch): CrewDay {
   const { plannedIn2, plannedOut2, ...one } = patch;
+  // A key that's present but undefined clears the time (↺ / back to the
+  // day's time); a key that's absent leaves it alone.
   const two: PlannedPatch = {
-    ...(plannedIn2 !== undefined ? { plannedIn2 } : {}),
-    ...(plannedOut2 !== undefined ? { plannedOut2 } : {}),
+    ...("plannedIn2" in patch ? { plannedIn2 } : {}),
+    ...("plannedOut2" in patch ? { plannedOut2 } : {}),
   };
   return d.linked
     ? { main: { ...d.main, ...one }, linked: { ...d.linked, ...two } }

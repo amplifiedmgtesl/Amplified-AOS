@@ -65,6 +65,17 @@ describe("line 2 on Assigned Crew", () => {
     expect(editCrewPlanned(single(a("b")), { plannedOut2: "19:00" }).main.plannedOut2).toBe("19:00");
   });
 
+  it("clearing a line 2 time (↺) clears it; leaving it out keeps it", () => {
+    const split = editCrewRole(single(a("a")), 2, { shiftId: "out" }, ctx).day;
+    const set = editCrewPlanned(split, { plannedIn2: "21:30", plannedOut2: "02:00" });
+    const cleared = editCrewPlanned(set, { plannedIn2: undefined });
+    expect(cleared.linked!.plannedIn2).toBeUndefined();
+    expect(cleared.linked!.plannedOut2).toBe("02:00");
+    const one = editCrewPlanned(single(a("b")), { plannedOut2: "19:00" });
+    expect(editCrewPlanned(one, { plannedOut2: undefined }).main.plannedOut2).toBeUndefined();
+    expect(editCrewPlanned(one, { plannedIn1: "07:00" }).main.plannedOut2).toBe("19:00");
+  });
+
   it("person and Confirmed go on both rows, notes only on the main row", () => {
     const split = editCrewRole(single(a("a")), 2, { shiftId: "out" }, ctx).day;
     const r = editCrewShared(split, { employeeKey: "emp-z", confirmed: false, notes: "x" });
