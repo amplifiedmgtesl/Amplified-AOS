@@ -35,7 +35,7 @@ Branch `fix/dev-test-1213` off dev (3c06936). Built unattended; judgement calls 
 
 ## CHANGELOG draft (for the prod entry)
 
-- **Meal break is now None or 60.** A meal of 30 minutes or less is paid, so it's no longer taken off. Entries that hadn't been approved, paid or invoiced and had 30 taken off were corrected: each gains half an hour.
+- **Meal break is now 0 or 60.** A meal of 30 minutes or less is paid, so it's no longer taken off. Entries that hadn't been approved, paid or invoiced and had 30 taken off were corrected: each gains half an hour.
 - **Calendar shows a job on each of its days**, with that day's times. **Add to Google Calendar** asks for this day or all days.
 - **Shifts can have a Start and End time.** Picking the shift on Assigned Crew fills them in.
 - **Assigned Crew:** the earlier line is always line 1; times can't be typed until position, specialty and shift are set; Notes is a bigger box; name, line, position and specialty stay in view when scrolling.

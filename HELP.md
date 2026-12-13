@@ -311,7 +311,7 @@ This tab checks the job automatically and lists anything that needs fixing. See 
 3. Using the sign-in sheet, enter each person's real **In** and **Out** on line 1. If they came back after a break, enter their second In and Out on line 2.
 4. If someone worked who wasn't on the plan, click **+ Add Crew Member** and add them.
 
-**Meal.** Choose **None** or **60**. A meal of 30 minutes or less is paid, so leave it at **None**; choose **60** only for a 1-hour unpaid break.
+**Meal.** Choose **0** or **60**. A meal of 30 minutes or less is paid, so leave it at **0**; choose **60** only for a 1-hour unpaid break.
 
 **Add Crew from Job** puts new people in the same order as Assigned Crew and says how many it added.
 5. If the crew clocked in at the **Time Clock**, their times are already filled in. Check them.
