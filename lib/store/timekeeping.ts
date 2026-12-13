@@ -21,9 +21,17 @@ export function rateOptions() {
 export function lunchOptions() {
   return [0, 15, 30, 45, 60, 90];
 }
-/** Meal break dropdown values: 0 (none), 30 min, 60 min. */
-export function mealBreakOptions() {
-  return [0, 30, 60];
+/**
+ * Meal break dropdown values: 0 (none) or 60 min.
+ *
+ * Per the rate-card terms (Connor, 2026-12-13): a catered lunch is PAID and
+ * lasts no more than 30 minutes, so it never comes off the hours; an uncatered
+ * lunch is a one-hour unpaid walk-away. So the only meal worth recording is 60.
+ * A row still holding a legacy 30 keeps showing it (mealBreakOptions(current)).
+ */
+export function mealBreakOptions(current?: number | null) {
+  const base = [0, 60];
+  return current && !base.includes(current) ? [...base, current].sort((a, b) => a - b) : base;
 }
 /**
  * Promote a `planned` row to `submitted` once it actually carries time (#54).
@@ -214,8 +222,8 @@ export function blankTimeEntry(id: string): TimeEntry {
     timeOut1: "",
     timeIn2: "",
     timeOut2: "",
-    lunchMinutes: 30,
-    mealBreak1Minutes: 30,
+    lunchMinutes: 0,
+    mealBreak1Minutes: 0,
     mealBreak2Minutes: 0,
     stdHours: 0,
     otHours: 0,

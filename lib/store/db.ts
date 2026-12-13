@@ -1558,7 +1558,7 @@ function rowToTimeEntry(r: any): import("./types").TimeEntry {
     timeOut1: r.time_out1 ?? "",
     timeIn2: r.time_in2 ?? "",
     timeOut2: r.time_out2 ?? "",
-    lunchMinutes: r.lunch_minutes ?? 30,
+    lunchMinutes: r.lunch_minutes ?? 0,
     mealBreak1Minutes: r.meal_break_1_minutes ?? undefined,
     mealBreak2Minutes: r.meal_break_2_minutes ?? undefined,
     stdHours: Number(r.std_hours ?? 0),

@@ -2018,7 +2018,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                                 onChange={(e) => setTimes(d, line === 1
                                   ? { mealBreak1Minutes: Number(e.target.value) }
                                   : { mealBreak2Minutes: Number(e.target.value) })}>
-                                {mealBreakOptions().map((t) => <option key={t} value={t}>{t}</option>)}
+                                {mealBreakOptions(meal).map((t) => <option key={t} value={t}>{t}</option>)}
                               </select>
                               <span className="print-time">{meal}</span>
                             </td>
