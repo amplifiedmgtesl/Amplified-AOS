@@ -675,8 +675,11 @@ export default function TimeClockPage() {
                       const timeVal = selectedTimes![SLOT_FIELD[slot]];
                       const isIn = slot === "in1" || slot === "in2";
                       const disabled = st !== "available" || busy || blocked;
-                      const bg = st === "done" ? "#14532d" : st === "available" ? (isIn ? "#2563eb" : "#b45309") : "#1e293b";
-                      const border = st === "available" ? "none" : "1px solid #334155";
+                      // #9 (dev test 12/13): a block missing its role looks off,
+                      // not like a button that should work.
+                      const live = st === "available" && !blocked;
+                      const bg = st === "done" ? "#14532d" : live ? (isIn ? "#2563eb" : "#b45309") : "#1e293b";
+                      const border = live ? "none" : "1px solid #334155";
                       return (
                         <button
                           key={slot}
@@ -684,16 +687,16 @@ export default function TimeClockPage() {
                           onClick={() => onSlotTap(slot)}
                           style={{
                             padding: "22px 16px", borderRadius: 10, border, background: bg,
-                            color: st === "disabled" ? "#475569" : "#fff",
+                            color: st === "disabled" || (blocked && st !== "done") ? "#475569" : "#fff",
                             fontSize: 16, fontWeight: 700, cursor: disabled ? "default" : "pointer",
-                            opacity: st === "disabled" ? 0.6 : 1, minHeight: 90,
+                            opacity: st === "disabled" || (blocked && st !== "done") ? 0.6 : 1, minHeight: 90,
                           }}
                         >
                           <div>{SLOT_LABEL[slot]}</div>
                           <div style={{ fontSize: 13, fontWeight: 500, marginTop: 6, color: st === "done" ? "#86efac" : "#e0e7ff" }}>
                             {st === "done"
                               ? `✓ ${formatClock(timeVal) || timeVal}`
-                              : st === "available" ? (isIn ? "Tap to sign in" : "Tap to sign out") : "—"}
+                              : live ? (isIn ? "Tap to sign in" : "Tap to sign out") : "—"}
                           </div>
                         </button>
                       );
