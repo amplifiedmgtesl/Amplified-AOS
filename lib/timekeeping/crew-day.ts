@@ -255,3 +255,43 @@ export function crewSlotForRow<T extends SlotLike>(d: Paired<T> | undefined, shi
   if (!d) return null;
   return entriesOf(d).find((s) => (s.shiftId || null) === (shiftId || null)) ?? d.main;
 }
+
+/**
+ * #5 (dev test 12/13): place newly added people where they sit on Assigned
+ * Crew, without moving anyone already on the timesheet.
+ *
+ * `groups` are the new people's rows (main + linked), one group per person-day,
+ * in Assigned Crew order; `crewOrder` is every person-day key
+ * (`employeeKey|date`) in that same order. Each group goes right after the
+ * nearest person above it on Assigned Crew who is already on the sheet, else
+ * right before the nearest one below, else after the day's last row, else at
+ * the end. Existing rows keep their order (John: "A, new people only").
+ */
+export function placeInCrewOrder<R extends { workDate?: string | null; employeeKey?: string | null }>(
+  rows: R[], groups: R[][], crewOrder: string[],
+): R[] {
+  const keyOf = (r: R) => (r.employeeKey && r.workDate ? `${r.employeeKey}|${r.workDate}` : "");
+  const out = rows.slice();
+  for (const group of groups) {
+    if (group.length === 0) continue;
+    const key = keyOf(group[0]);
+    const at = crewOrder.indexOf(key);
+    let pos = -1;
+    if (at >= 0) {
+      for (let i = at - 1; i >= 0 && pos < 0; i--) {
+        const last = out.map(keyOf).lastIndexOf(crewOrder[i]);
+        if (last >= 0) pos = last + 1;
+      }
+      for (let i = at + 1; i < crewOrder.length && pos < 0; i++) {
+        const first = out.map(keyOf).indexOf(crewOrder[i]);
+        if (first >= 0) pos = first;
+      }
+    }
+    if (pos < 0) {
+      const lastOfDay = out.map((r) => r.workDate || "").lastIndexOf(group[0].workDate || "");
+      pos = lastOfDay >= 0 ? lastOfDay + 1 : out.length;
+    }
+    out.splice(pos, 0, ...group);
+  }
+  return out;
+}

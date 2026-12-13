@@ -253,8 +253,15 @@ small,.muted{color:var(--muted)}
   .main:has(.timesheet-grid){min-width:0}
   .main:has(.timesheet-grid) > .grid{grid-template-columns:minmax(0,1fr)}
   .line-table th,.line-table .line-row > td{padding-left:4px !important;padding-right:4px !important}
-  /* Status and its buttons stay in view while the rest scrolls sideways. */
-  .line-table thead th:last-child,.line-table .line-row > td:has(> .status-cell){position:sticky;right:0;z-index:1;box-shadow:-1px 0 0 var(--line)}
+  /* #6 (dev test 12/13): Name, line, Position and Specialty stay in view while
+     the rest scrolls sideways. Status is no longer pinned on the right (it hid
+     the last totals). Fixed widths so each column knows where to stop. */
+  :is(.timesheet-grid,.crew-grid) :is(thead th:nth-child(1), td.name-cell){position:sticky;left:0;z-index:2;width:210px;min-width:210px;max-width:210px}
+  :is(.timesheet-grid,.crew-grid) :is(thead th:nth-child(2), td.c-line){position:sticky;left:210px;z-index:2;width:26px;min-width:26px;max-width:26px;box-sizing:border-box}
+  :is(.timesheet-grid,.crew-grid) :is(thead th:nth-child(3), td.c-pos-td){position:sticky;left:236px;z-index:2;width:140px;min-width:140px;max-width:140px;box-sizing:border-box}
+  :is(.timesheet-grid,.crew-grid) :is(thead th:nth-child(4), td.c-spec-td){position:sticky;left:376px;z-index:2;width:140px;min-width:140px;max-width:140px;box-sizing:border-box;box-shadow:1px 0 0 var(--line)}
+  :is(.timesheet-grid,.crew-grid) td.name-cell{box-sizing:border-box}
+  :where(.line-table) :is(td.name-cell,td.c-line,td.c-pos-td,td.c-spec-td){background-color:var(--panel)}
 }
 :is(.timesheet-grid,.crew-grid) .line-row-end > td{padding-bottom:5px}
 /* The name, totals and Status cells span both lines, so they end the block. */
@@ -1264,3 +1271,10 @@ body.show-ids .record-id::before { content: "🆔 "; }
   .help-page{display:block;padding:0}
   .help-body{border:none;padding:0}
 }
+
+/* #8 (dev test 12/13): short confirmation that fades out. */
+.fade-note{align-self:center;font-size:13px;color:#2e6b2e;background:#eef9ee;border:1px solid #b6e0b6;border-radius:6px;padding:4px 10px;animation:fade-note 4s ease-in forwards}
+@keyframes fade-note{0%,75%{opacity:1}100%{opacity:0}}
+@media print{.fade-note{display:none}}
+/* #4: Assigned Crew notes fill the two-line cell. */
+.crew-grid textarea.notes-box{display:block;width:100%;min-width:160px;min-height:64px;resize:vertical;font:inherit;font-size:12px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;box-sizing:border-box}

@@ -898,7 +898,7 @@ export function JobRequestCrewSection({
                             return (
                               <>
                                 <td className="c-line">{line}</td>
-                                <td>
+                                <td className="c-pos-td">
                                   <LazyPick ariaLabel={`Position, line ${line}, ${name}`}
                                     value={r.positionId || ""}
                                     text={positionNameById.get(r.positionId || "") ?? ""}
@@ -916,7 +916,7 @@ export function JobRequestCrewSection({
                                       });
                                     }} />
                                 </td>
-                                <td>
+                                <td className="c-spec-td">
                                   <LazyPick ariaLabel={`Specialty, line ${line}, ${name}`}
                                     value={r.specialtyId || ""}
                                     text={specialtyNameById.get(r.specialtyId || "") ?? ""}
@@ -1006,8 +1006,10 @@ export function JobRequestCrewSection({
                                     checked={!!main.reminderSent} onChange={(e) => void setShared(p, { reminderSent: e.target.checked })} />
                                 </td>
                                 <td rowSpan={2}>
-                                  <input className="notes-input" disabled={disabled} aria-label={`Notes, ${name}`}
-                                    value={main.notes ?? ""} placeholder="optional"
+                                  {/* #4 (dev test 12/13): a box as tall as both lines, so a
+                                      note can run to a few lines. */}
+                                  <textarea className="notes-input notes-box" disabled={disabled} aria-label={`Notes, ${name}`}
+                                    rows={3} value={main.notes ?? ""} placeholder="optional"
                                     onChange={(e) => void setShared(p, { notes: e.target.value })} />
                                 </td>
                                 <td rowSpan={2}>

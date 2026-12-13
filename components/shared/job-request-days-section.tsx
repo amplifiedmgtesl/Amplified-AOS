@@ -77,6 +77,11 @@ export function JobRequestDaysSection({
   const [loading, setLoading] = useState(true);
   const [msg, setMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+  // #7 (dev test 12/13): a new day is created only once its date, start and
+  // end are all picked, in one save, so a day can't be left without times and
+  // a double click can't create two days.
+  const [newDayDraft, setNewDayDraft] = useState<{ date: string; start: string; end: string } | null>(null);
+  const [addingDay, setAddingDay] = useState(false);
 
   // Load positions + specialties once.
   useEffect(() => {
@@ -199,39 +204,45 @@ export function JobRequestDaysSection({
   }
 
   // ─── Day actions ───────────────────────────────────────────────────────────
-  async function addDay() {
-    // First day defaults to the parent job's start date if known (so a fresh
-    // multi-day job lands on the right day immediately). Subsequent days roll
-    // forward by one. The picker itself stays unrestricted — users can
-    // back-date for setup days or move forward for buffer/cleanup days.
+  function openAddDay() {
     const lastDate = days.length > 0 ? days[days.length - 1].eventDate : (jobStartDate || todayISO());
     const proposed = days.length === 0 ? (jobStartDate || todayISO()) : nextDayISO(lastDate);
+    setNewDayDraft({ date: proposed, start: "", end: "" });
+  }
+
+  async function addDay() {
+    if (!newDayDraft || addingDay) return;
+    const { date: proposed, start, end } = newDayDraft;
+    if (!proposed || !start || !end) return;
     if (days.some((d) => d.eventDate === proposed)) {
       flash(`A day with date ${proposed} already exists.`, false);
       return;
     }
-    // #105: a new day takes the last day's Rate (a day-rate job stays
-    // day-rate as days are added); the first day starts Hourly.
     const last = days.length > 0 ? days[days.length - 1] : null;
     const newDay: JobRequestDay = {
       id: newDayId(jobRequestId, proposed),
       jobRequestId,
       eventDate: proposed,
+      startTime: start,
+      endTime: end,
       sortOrder: days.length,
       expectedHours: 10,
       isHoliday: false,
       rateMode: last?.rateMode === "day" ? "day" : "hourly",
       dayRateHours: last?.rateMode === "day" ? last.dayRateHours : undefined,
     };
+    setAddingDay(true);
     try {
       const persisted = await upsertJobRequestDay(newDay);
-      setDays((cur) => [...cur, persisted]);
+      setDays((cur) => [...cur, persisted].sort((a, b) => (a.eventDate || "").localeCompare(b.eventDate || "")));
       setCrewByDayId((cur) => ({ ...cur, [persisted.id]: [] }));
-      // Auto-expand new days so user can fill them in immediately.
       setExpandedIds((cur) => { const n = new Set(cur); n.add(persisted.id); return n; });
+      setNewDayDraft(null);
       onChange?.();
     } catch (err: any) {
       flash(`Add day failed: ${err?.message ?? err}`, false);
+    } finally {
+      setAddingDay(false);
     }
   }
 
@@ -768,9 +779,39 @@ export function JobRequestDaysSection({
             );
           })}
 
-          <button type="button" disabled={disabled} onClick={addDay}>
-            + Add Day
-          </button>
+          {newDayDraft ? (
+            <div className="action-row" style={{ alignItems: "flex-end", gap: 8 }}>
+              <div>
+                <small>Date</small>
+                <input type="date" value={newDayDraft.date} disabled={addingDay}
+                  onChange={(e) => setNewDayDraft({ ...newDayDraft, date: e.target.value })} />
+              </div>
+              <div>
+                <small>Start Time</small>
+                <select aria-label="New day start time" value={newDayDraft.start} disabled={addingDay}
+                  onChange={(e) => setNewDayDraft({ ...newDayDraft, start: e.target.value })}>
+                  {TIMES.map((t) => <option key={t} value={t}>{t ? formatClock(t) : "—"}</option>)}
+                </select>
+              </div>
+              <div>
+                <small>End Time</small>
+                <select aria-label="New day end time" value={newDayDraft.end} disabled={addingDay}
+                  onChange={(e) => setNewDayDraft({ ...newDayDraft, end: e.target.value })}>
+                  {TIMES.map((t) => <option key={t} value={t}>{t ? formatClock(t) : "—"}</option>)}
+                </select>
+              </div>
+              <button type="button" onClick={addDay}
+                disabled={addingDay || !newDayDraft.date || !newDayDraft.start || !newDayDraft.end}
+                title={!newDayDraft.start || !newDayDraft.end ? "Pick a start and end time first" : undefined}>
+                {addingDay ? "Adding…" : "Add"}
+              </button>
+              <button type="button" className="secondary" disabled={addingDay} onClick={() => setNewDayDraft(null)}>Cancel</button>
+            </div>
+          ) : (
+            <button type="button" disabled={disabled} onClick={openAddDay}>
+              + Add Day
+            </button>
+          )}
         </>
       )}
     </SectionFrame>

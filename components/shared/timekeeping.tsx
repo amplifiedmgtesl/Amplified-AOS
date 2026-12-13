@@ -28,7 +28,7 @@ import {
 } from "@/lib/timekeeping/person-day";
 import { startRowDrag } from "@/lib/timekeeping/row-drag";
 import { LazyPick } from "./lazy-pick";
-import { crewByPersonDay, crewDayPlan } from "@/lib/timekeeping/crew-day";
+import { crewByPersonDay, crewDayPlan, placeInCrewOrder } from "@/lib/timekeeping/crew-day";
 import type { EmployeeRecord, JobRequest, TimeEntry, Timesheet } from "@/lib/store/types";
 import { EqualizerLoader } from "@/components/shared/equalizer-loader";
 import { JobHealthBanner } from "@/components/shared/job-health-banner";
@@ -747,6 +747,15 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
   // for the second — it used to add them twice. Re-running the button only adds
   // what's missing.
   const [addingCrew, setAddingCrew] = useState(false);
+  // #8 (dev test 12/13): a short note that fades, so a clean Add Crew from Job
+  // says what it did instead of nothing.
+  const [note, setNote] = useState("");
+  const noteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const showNote = (text: string) => {
+    setNote(text);
+    if (noteTimer.current) clearTimeout(noteTimer.current);
+    noteTimer.current = setTimeout(() => setNote(""), 4000);
+  };
   const [copyingPlanned, setCopyingPlanned] = useState(false);
   // Phase 2: shift label lookup for the selected job, so per-row chips can
   // show which shift each entry belongs to. Loaded once per job switch.
@@ -1051,7 +1060,13 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
         alert(`Skipping ${unfilled} crew assignment${unfilled === 1 ? "" : "s"} with no employee picked yet — set those on the Job Request → Assigned Crew tab.`);
       }
       const updated = secondLines.reduce((rows, d) => replaceDay(rows, d.main.id, d), timesheet.rows);
-      persist({ ...timesheet, rows: [...updated, ...additions] });
+      // #5: new people land where they sit on Assigned Crew; nobody already
+      // on the sheet moves.
+      persist({ ...timesheet, rows: placeInCrewOrder(updated, added.map((d) => entriesOf(d)), [...crewDays.keys()]) });
+      if (noWindowDays.length === 0 && secondLines.length === 0 && notAdded.length === 0) {
+        const dates = Array.from(new Set(added.map((d) => d.main.workDate).filter(Boolean) as string[])).sort();
+        showNote(`Added ${added.length} ${added.length === 1 ? "person" : "people"}${dates.length ? ` to ${dates.length > 3 ? `${dates.length} days` : dates.join(", ")}` : ""}.`);
+      }
       if (noWindowDays.length > 0 || secondLines.length > 0 || notAdded.length > 0) {
         alert([
           `Added ${added.length} ${added.length === 1 ? "person" : "people"}.`,
@@ -1620,6 +1635,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
             {addingCrew ? "Loading…" : "Add Crew from Job"}
           </button>
           <button className="secondary" onClick={addManualCrew} disabled={!timesheet}>+ Add Crew Member</button>
+          {note && <span className="fade-note" role="status">{note}</span>}
           {canUseTimeclock(viewerRole) && (
             <button
               className="secondary"
@@ -1938,7 +1954,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                         return (
                           <>
                             <td className="c-line">{line}</td>
-                            <td>
+                            <td className="c-pos-td">
                               <LazyPick ariaLabel={`Position, line ${line}, ${name}`}
                                 value={r.positionId || ""}
                                 text={positionNameById.get(r.positionId || "") || (r.position && !r.positionId ? `${r.position} (legacy)` : "")}
@@ -1960,7 +1976,7 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                                   });
                                 }} />
                             </td>
-                            <td>
+                            <td className="c-spec-td">
                               <LazyPick ariaLabel={`Specialty, line ${line}, ${name}`}
                                 value={r.specialtyId || ""}
                                 text={specialtyNameById.get(r.specialtyId || "") || ""}
