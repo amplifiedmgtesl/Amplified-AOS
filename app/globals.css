@@ -1278,3 +1278,6 @@ body.show-ids .record-id::before { content: "🆔 "; }
 @media print{.fade-note{display:none}}
 /* #4: Assigned Crew notes fill the two-line cell. */
 .crew-grid textarea.notes-box{display:block;width:100%;min-width:160px;min-height:64px;resize:vertical;font:inherit;font-size:12px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;box-sizing:border-box}
+/* #1: the job page's summary prints on File → Print, never shows on screen. */
+.print-only-summary{display:none}
+@media print{.print-only-summary{display:block}}

@@ -264,6 +264,11 @@ export async function gatherRoster(
   const dayTabs: RosterDayTab[] = [];
   const ordered = [...days].sort((a, b) => a.eventDate.localeCompare(b.eventDate) || a.sortOrder - b.sortOrder);
 
+  const active = source === "quote" ? await resolveActiveQuoteForJob(jobRequestId) : null;
+  const sourceLine = source === "quote"
+    ? `Seats from quote ${active?.displayCode || job.jobNo || ""}`.trim()
+    : "Seats from the job requirements";
+
   for (const d of ordered) {
     const fills: SeatFill<JobRequestAssignment>[] = assignments
       .filter((a) => a.jobRequestDayId === d.id)
@@ -288,7 +293,7 @@ export async function gatherRoster(
           count: i + 1,
           positionName: posName(g.role.positionId),
           specialtyName: spcName(g.role.specialtyId),
-          shiftLabel: shiftLabel(g.role.shiftId),
+          shiftLabel: shiftLabel(seat.shiftId ?? g.role.shiftId),
           employeeName: a?.employeeKey ? (empNameByKey.get(a.employeeKey) ?? "") : "",
           inTime: lineTwo ? (a?.plannedIn2 || d.startTime2 || "") : (a?.plannedIn1 || d.startTime || ""),
           outTime: lineTwo ? (a?.plannedOut2 || d.endTime2 || "") : (a?.plannedOut1 || d.endTime || ""),
@@ -299,13 +304,15 @@ export async function gatherRoster(
           assignmentId: a?.id ?? "",
           positionId: g.role.positionId,
           specialtyId: g.role.specialtyId,
-          shiftId: g.role.shiftId,
+          shiftId: seat.shiftId ?? g.role.shiftId,
         });
       });
     }
 
     const info = [
       [job.jobNo, job.eventName].filter(Boolean).join(" · "),
+      // #16: how this file was made, at the top of every tab.
+      sourceLine,
       job.venue,
       [job.venueAddress, [job.city, job.state].filter(Boolean).join(", ")].filter(Boolean).join(", "),
       "",
@@ -354,13 +361,10 @@ export async function gatherRoster(
       ? `${job.requestDate} – ${job.endDate}`
       : job.requestDate;
 
-  const active = source === "quote" ? await resolveActiveQuoteForJob(jobRequestId) : null;
-
   // Notes for the whole file go under the first day's info.
   if (dayTabs[0]) {
     dayTabs[0].info.push(
       "",
-      source === "quote" ? `Seats from quote ${active?.displayCode || job.jobNo || ""}`.trim() : "Seats from the job requirements",
       employeeFilterNote,
       ...(unplaced ? [`⚠ ${unplaced} quote seat${unplaced === 1 ? " has" : "s have"} no matching job day — fix the quote date`] : []),
     );
@@ -583,14 +587,24 @@ export async function writeRosterWorkbook(data: RosterData, exportedAtISO: strin
     });
 
     for (let c = DAY_FIRST_HIDDEN_COL; c <= DAY_LAST_COL; c++) ws.getColumn(c).hidden = true;
+    // #3 (dev test 12/13): column A as wide as its longest line (the Request
+    // lines were cut off); headers like "Reminder Sent" fit.
+    const infoWidth = Math.min(80, Math.max(44, ...tab.info.map((l) => l.length + 2)));
     const widths: Record<number, number> = {
-      [DAY_INFO_COL]: 44, [DAY_COL.count]: 7, [DAY_COL.position]: 16, [DAY_COL.specialty]: 18,
+      [DAY_INFO_COL]: infoWidth, [DAY_COL.count]: 7, [DAY_COL.position]: 16, [DAY_COL.specialty]: 18,
       [DAY_COL.shift]: 12, [DAY_COL.employee]: 24, [DAY_COL.first]: 12, [DAY_COL.last]: 14,
-      [DAY_COL.phone]: 14, [DAY_COL.in]: 8, [DAY_COL.out]: 8, [DAY_COL.reminder]: 10,
-      [DAY_COL.confirmed]: 10, [DAY_COL.notes]: 24, [DAY_COL.status]: 30,
+      [DAY_COL.phone]: 14, [DAY_COL.in]: 8, [DAY_COL.out]: 8, [DAY_COL.reminder]: 15,
+      [DAY_COL.confirmed]: 12, [DAY_COL.notes]: 24, [DAY_COL.status]: 30,
     };
     for (const [c, w] of Object.entries(widths)) ws.getColumn(Number(c)).width = w;
     ws.views = [{ state: "frozen", ySplit: 1 }];
+    // #2: prints landscape, one page wide, header row on every page.
+    ws.pageSetup = {
+      ...ws.pageSetup,
+      orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0,
+      printTitlesRow: "1:1",
+      margins: { left: 0.4, right: 0.4, top: 0.5, bottom: 0.5, header: 0.3, footer: 0.3 },
+    };
 
     // Dropdowns over the rows plus room to add more. Blank rows between
     // groups get them too, so a seat can be added anywhere.

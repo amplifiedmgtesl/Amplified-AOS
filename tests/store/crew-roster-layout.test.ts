@@ -33,6 +33,31 @@ describe("export: seats grouped by role", () => {
     expect(groups[0].rows).toEqual([{ item: "r1", status: "" }, { item: null, status: "" }]);
     expect(groups[1].rows).toEqual([{ item: "s1", status: "" }, { item: "s2", status: EXTRA_STATUS }]);
   });
+  it("#16: a seat with no shift takes a person on any shift (quote seats)", () => {
+    const L = { positionId: "stage", specialtyId: "labor", shiftId: "" };
+    const groups = layoutDaySeats(
+      [{ ...L, status: "" }, { ...L, status: "" }, { ...L, status: "" }],
+      [
+        { ...L, shiftId: "t1", item: "brian", sortOrder: 0, filled: true },
+        { ...L, item: "aaron", sortOrder: 1, filled: true },
+      ],
+      byName,
+    );
+    // One group, 2 of 3 filled — not "1 over" plus "2 short".
+    expect(groups.map((g) => [g.role.shiftId, g.needed, g.assigned])).toEqual([["", 3, 2]]);
+    expect(groups[0].rows).toEqual([
+      { item: "brian", status: "", shiftId: "t1" }, { item: "aaron", status: "" }, { item: null, status: "" },
+    ]);
+  });
+  it("#16: a shifted person keeps their own seat when one exists", () => {
+    const L = { positionId: "stage", specialtyId: "labor", shiftId: "" };
+    const groups = layoutDaySeats(
+      [{ ...L, status: "" }, { ...L, shiftId: "t1", status: "" }],
+      [{ ...L, shiftId: "t1", item: "brian", sortOrder: 0, filled: true }],
+      byName,
+    );
+    expect(groups.map((g) => [g.role.shiftId, g.needed, g.assigned])).toEqual([["", 1, 0], ["t1", 1, 1]]);
+  });
   it("an open AOS seat counts as a seat but not as assigned", () => {
     const [g] = layoutDaySeats([{ ...R, status: "" }], [{ ...R, item: "blank", sortOrder: 0, filled: false }], byName);
     expect([g.needed, g.assigned, g.rows.length]).toEqual([1, 0, 1]);

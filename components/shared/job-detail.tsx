@@ -1,5 +1,6 @@
 "use client";
 
+import { JobPrintSheet } from "./job-print-sheet";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -1027,7 +1028,11 @@ export default function JobDetail({
         </div>
       </div>
 
-      {/* Print-only summary; rendered hidden on screen, fully laid out in print. */}
+      {/* Print-only summary; hidden on screen, laid out in print. #1 (dev test
+          12/13): without it a browser File → Print of this page came out
+          blank in Safari, because everything on screen is hide-print. The
+          Print button's preview page is still the way to pick a document. */}
+      {editingId && <div className="print-only-summary"><JobPrintSheet form={form} /></div>}
     </div>
   );
 }

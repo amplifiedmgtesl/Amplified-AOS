@@ -24,8 +24,10 @@ export type SeatGroup<T> = {
   role: SeatRole;
   needed: number;
   assigned: number;
-  /** Filled seats first (in Assigned Crew order), then open ones. */
-  rows: { item: T | null; status: string }[];
+  /** Filled seats first (in Assigned Crew order), then open ones. `shiftId`
+   *  is the person's own shift when it differs from the group's (a person
+   *  with a shift filling a seat that has none). */
+  rows: { item: T | null; status: string; shiftId?: string }[];
 };
 
 export const EXTRA_STATUS = "Extra — beyond current requirement";
@@ -50,11 +52,34 @@ export function layoutDaySeats<T>(
   for (const t of targets) groupFor(t).targets.push(t);
   for (const f of fills) groupFor(f).fills.push(f);
 
+  // #16 (dev test 12/13): a seat with no shift (quote lines carry none) takes
+  // anyone in that position and specialty, whatever their shift, before they
+  // count as "over" in a group of their own.
+  for (const open of groups.values()) {
+    if (open.role.shiftId) continue;
+    let spare = open.targets.length - open.fills.length;
+    for (const g of groups.values()) {
+      if (spare <= 0) break;
+      if (!g.role.shiftId || g.role.positionId !== open.role.positionId || g.role.specialtyId !== open.role.specialtyId) continue;
+      const sorted = [...g.fills].sort((a, b) => a.sortOrder - b.sortOrder);
+      const extras = sorted.slice(g.targets.length, g.targets.length + spare);
+      if (extras.length === 0) continue;
+      g.fills = g.fills.filter((f) => !extras.includes(f));
+      open.fills.push(...extras);
+      spare -= extras.length;
+    }
+  }
+  for (const [k, g] of groups) if (g.targets.length === 0 && g.fills.length === 0) groups.delete(k);
+
   return [...groups.values()]
     .sort((a, b) => compareRoles(a.role, b.role))
     .map((g) => {
       const fills = [...g.fills].sort((a, b) => a.sortOrder - b.sortOrder);
-      const rows = fills.map((f, i) => ({ item: f.item as T | null, status: i < g.targets.length ? g.targets[i].status : EXTRA_STATUS }));
+      const rows: SeatGroup<T>["rows"] = fills.map((f, i) => ({
+        item: f.item as T | null,
+        status: i < g.targets.length ? g.targets[i].status : EXTRA_STATUS,
+        ...(f.shiftId !== g.role.shiftId ? { shiftId: f.shiftId } : {}),
+      }));
       for (let i = fills.length; i < g.targets.length; i++) rows.push({ item: null, status: g.targets[i].status });
       return { role: g.role, needed: g.targets.length, assigned: fills.filter((f) => f.filled).length, rows };
     });
