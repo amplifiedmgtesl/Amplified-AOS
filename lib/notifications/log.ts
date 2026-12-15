@@ -27,6 +27,18 @@ export interface LogRow {
   error: string | null;
   idempotency_key: string | null;
   sent_at: string | null;
+  // Message-log columns (20261215a). Optional: the event path leaves them null.
+  direction?: "outbound" | "inbound";
+  template_id?: string | null;
+  employee_key?: string | null;
+  job_request_id?: string | null;
+  sent_by?: string | null;
+  from_address?: string | null;
+  body?: string | null;
+  thread_id?: string | null;
+  in_reply_to?: string | null;
+  redirected_to?: string | null;
+  withheld_cc?: string | null;
 }
 
 function newId(): string {

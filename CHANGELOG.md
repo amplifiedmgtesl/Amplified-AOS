@@ -2,6 +2,11 @@
 
 What changed and when. Newest entries at the top.
 
+## Unreleased (feature/aos-email — not on dev yet)
+
+- **New: Maintenance → Email Templates** (admins). The wording of the emails AOS will send from jobs@amplified-aos.com lives here, so it can be changed without a programmer. Pick a person and a job to see the email filled in as you type, and **Send test to me** to see it in your inbox. Five starting templates are in place: Hours received, Paid, Paychex invite reminder, Application received, and Job details for crew. Nothing sends them yet.
+- Behind the scenes: email sending is now off unless it's switched on, and email sent from the test system goes to the person testing instead of the real address.
+
 ## December 2026
 
 ### December 3 — v2.19.0

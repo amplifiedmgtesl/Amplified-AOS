@@ -1281,3 +1281,6 @@ body.show-ids .record-id::before { content: "🆔 "; }
 /* #1: the job page's summary prints on File → Print, never shows on screen. */
 .print-only-summary{display:none}
 @media print{.print-only-summary{display:block}}
+
+/* Maintenance → Email Templates: editor and preview stack on narrow screens */
+@media (max-width:960px){.template-editor-grid{grid-template-columns:minmax(0,1fr)!important}}

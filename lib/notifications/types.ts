@@ -71,7 +71,8 @@ export type SkipReason =
   | "duplicate" // already sent (idempotency)
   | "no_address" // recipient has no email/phone for this channel
   | "opted_out" // recipient.smsOptOut
-  | "no_template"; // event has no renderer for this channel
+  | "no_template" // event has no renderer for this channel
+  | "no_test_address"; // test system (not production) with nowhere safe to redirect the email
 
 export interface NotifyChannelResult {
   channel: NotificationChannel;

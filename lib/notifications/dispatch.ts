@@ -15,6 +15,7 @@ import { getConfig } from "./config";
 import { alreadySent, writeLog, type LogRow } from "./log";
 import { getEmailProvider, getSmsProvider } from "./providers";
 import { getTemplate } from "./templates";
+import { routeEmail } from "./routing";
 import type {
   NotifyChannelResult,
   NotifyInput,
@@ -180,10 +181,16 @@ export async function notify(input: NotifyInput): Promise<NotifyResult> {
       if (channel === "email") {
         const provider = getEmailProvider();
         const r = template.email!(input.data, input.to);
-        const cc = config.ccEmail ? [...(input.cc ?? []), config.ccEmail] : input.cc;
+        const wantedCc = config.ccEmail ? [...(input.cc ?? []), config.ccEmail] : (input.cc ?? []);
+        const route = routeEmail({ to: address, cc: wantedCc, isProduction: config.isProduction, testAddress: config.testEmail });
+        if (!route.deliverTo) {
+          await skip(address, "no_test_address");
+          continue;
+        }
+        const cc = route.cc;
         const outcome = await provider.send({
-          to: address,
-          from: config.fromEmail,
+          to: route.deliverTo,
+          from: config.from,
           cc,
           subject: r.subject,
           html: r.html,
@@ -193,8 +200,11 @@ export async function notify(input: NotifyInput): Promise<NotifyResult> {
         const logId = await writeLog({
           ...base,
           to_address: address,
-          cc: cc?.join(", ") ?? null,
+          cc: cc.length ? cc.join(", ") : null,
           attachment_path: attachmentPath,
+          from_address: config.from,
+          redirected_to: route.redirectedTo,
+          withheld_cc: route.withheldCc.length ? route.withheldCc.join(", ") : null,
           status: "sent",
           provider: provider.name,
           provider_message_id: outcome.providerMessageId,

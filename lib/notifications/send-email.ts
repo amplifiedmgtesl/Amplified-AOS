@@ -1,0 +1,124 @@
+/**
+ * lib/notifications/send-email.ts
+ *
+ * Sends one already-filled email (from a message template) and logs it.
+ * Used by the template editor's "Send test to me" now, and by the New email
+ * window and the automated emails later. Same safety as notify(): the
+ * kill switch, the test-system redirect, and one notification_log row per
+ * attempt.
+ *
+ * Server-only.
+ */
+
+import "server-only";
+import { getConfig } from "./config";
+import { writeLog, type LogRow } from "./log";
+import { getEmailProvider } from "./providers";
+import { routeEmail } from "./routing";
+import { leftoverBrackets } from "@/lib/messages/fill";
+import type { ChannelStatus, SkipReason } from "./types";
+
+export interface SendEmailInput {
+  to: string;
+  cc?: string[];
+  subject: string;
+  text: string;
+  html: string;
+  /** What kind of email this is, for the log (e.g. "template_test", "hours_received"). */
+  eventType: string;
+  templateId?: string | null;
+  employeeKey?: string | null;
+  jobRequestId?: string | null;
+  /** The signed-in person who sent it (null for automated emails). */
+  sentBy?: string | null;
+  /** On the test system, a manual send goes to the sender's own address. */
+  senderEmail?: string | null;
+}
+
+export interface SendEmailResult {
+  status: ChannelStatus;
+  skipReason?: SkipReason | "unfilled";
+  deliveredTo: string | null;
+  redirectedTo: string | null;
+  error?: string | null;
+  logId: string | null;
+}
+
+export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult> {
+  const config = getConfig();
+  const route = routeEmail({
+    to: input.to,
+    cc: input.cc,
+    isProduction: config.isProduction,
+    testAddress: input.senderEmail || config.testEmail,
+  });
+
+  const base: LogRow = {
+    event_type: input.eventType,
+    channel: "email",
+    entity_type: null,
+    entity_id: null,
+    to_address: input.to,
+    cc: route.cc.length ? route.cc.join(", ") : null,
+    subject: input.subject,
+    body_snippet: input.text.slice(0, 280),
+    attachment_path: null,
+    status: "queued",
+    skip_reason: null,
+    provider: null,
+    provider_message_id: null,
+    error: null,
+    idempotency_key: null,
+    sent_at: null,
+    direction: "outbound",
+    template_id: input.templateId ?? null,
+    employee_key: input.employeeKey ?? null,
+    job_request_id: input.jobRequestId ?? null,
+    sent_by: input.sentBy ?? null,
+    from_address: config.from,
+    body: input.text,
+    redirected_to: route.redirectedTo,
+    withheld_cc: route.withheldCc.length ? route.withheldCc.join(", ") : null,
+  };
+
+  // Last line of defence: never send an email with a bracket left in it.
+  const left = [...leftoverBrackets(input.subject), ...leftoverBrackets(input.text)];
+  if (left.length) {
+    const logId = await writeLog({ ...base, status: "failed", error: `unfilled: ${left.join(" ")}` });
+    return { status: "failed", skipReason: "unfilled", deliveredTo: null, redirectedTo: null, error: `Not sent: ${left.join(" ")} isn't filled in.`, logId };
+  }
+
+  if (!route.deliverTo) {
+    const logId = await writeLog({ ...base, status: "skipped", skip_reason: "no_test_address" });
+    return { status: "skipped", skipReason: "no_test_address", deliveredTo: null, redirectedTo: null, logId };
+  }
+
+  if (!config.enabled) {
+    const logId = await writeLog({ ...base, status: "queued", skip_reason: "disabled" });
+    return { status: "queued", skipReason: "disabled", deliveredTo: null, redirectedTo: route.redirectedTo, logId };
+  }
+
+  const provider = getEmailProvider();
+  try {
+    const outcome = await provider.send({
+      to: route.deliverTo,
+      from: config.from,
+      cc: route.cc.length ? route.cc : undefined,
+      subject: input.subject,
+      html: input.html,
+      text: input.text,
+    });
+    const logId = await writeLog({
+      ...base,
+      status: "sent",
+      provider: provider.name,
+      provider_message_id: outcome.providerMessageId,
+      sent_at: new Date().toISOString(),
+    });
+    return { status: "sent", deliveredTo: route.deliverTo, redirectedTo: route.redirectedTo, logId };
+  } catch (e: any) {
+    const error = String(e?.message ?? e);
+    const logId = await writeLog({ ...base, status: "failed", provider: provider.name, error });
+    return { status: "failed", deliveredTo: null, redirectedTo: route.redirectedTo, error, logId };
+  }
+}

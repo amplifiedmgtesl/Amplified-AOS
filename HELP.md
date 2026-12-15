@@ -600,3 +600,20 @@ To change someone's role or reset their password, click **Edit** next to them. L
 - **Paychex Company ID**
 - **Job Name column**: what goes in Paychex's Job Name (the job's Event Abbr, its full Event Name, or blank)
 - **Pay components**: the Paychex pay code for W-2 and 1099 regular, overtime and double-time hours. **Copy and paste these from Paychex.** They must match exactly, spaces included, or Paychex rejects the line.
+
+### Email Templates {#email-templates}
+
+**Maintenance → Email Templates** holds the wording of the emails AOS sends from **jobs@amplified-aos.com**. Admins edit them; nothing has to change in the program to change the wording.
+
+1. Pick a template, or click **+ New template**.
+2. Edit the **Subject** and **Message**. Click a fill-in to drop it in where your cursor is: **[first name]**, **[job]**, **[venue]**, **[pay date]** and so on.
+3. On the right, pick a **Person** and a **Job** to see the email filled in for them as you type. With both picked, only that person's days show.
+4. Click **Save**.
+
+How fill-ins work:
+- A line whose fill-in has nothing to fill it is left out, so an email never says "at ." when a job has no venue.
+- Put **!** inside the brackets to make one required, like **[pay date!]**. If it's empty the email can't be sent.
+- A bracket AOS doesn't know (a typo like **[frist name]**) shows in red and the email can't be sent.
+- **[items]** on a line of its own becomes one line per shift. **Line per shift** sets how each line reads, using **[day]**, **[date]**, **[call time]**, **[start]**, **[end]**, **[position]** and **[hours]**.
+
+**Send test to me** sends the preview to your own email address only. Templates marked ⚙ are used by an automated email: they can be edited but not removed.
