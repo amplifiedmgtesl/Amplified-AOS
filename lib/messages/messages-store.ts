@@ -311,3 +311,95 @@ export async function loadJob(id: string): Promise<import("./templates-store").J
     .maybeSingle();
   return (data as any) ?? null;
 }
+
+// ── Pay emails from a payroll run (PAY-NOTICES.md) ──────────────────────
+
+export interface RunRecipient extends Recipient {
+  hours: number;
+  shifts: import("./values").ShiftRow[];
+  /** Their one job, or the names joined when they worked several. */
+  job: import("./values").JobRow | null;
+  /** The job the conversation is linked to: their only job, else none. */
+  jobId: string | null;
+}
+
+/** Everyone in a payroll run with their shifts and paid hours, for the pay emails. */
+export async function loadRunRecipients(runId: string): Promise<{ payDate: string | null; people: RunRecipient[]; error: string | null }> {
+  const { groupRunEntries } = await import("./pay-notices");
+  const { data: run, error: runErr } = await supabase.from("payroll_runs").select("pay_date").eq("id", runId).maybeSingle();
+  if (runErr || !run) return { payDate: null, people: [], error: runErr?.message ?? "Payroll run not found." };
+  const entries: any[] = [];
+  for (let from = 0; ; from += 1000) {
+    const { data, error } = await supabase
+      .from("payroll_run_entries")
+      .select("employee_key, first_name, last_name, email, work_date, position, job_id, total_hours, pay_total_hours")
+      .eq("payroll_run_id", runId)
+      .range(from, from + 999);
+    if (error) return { payDate: run.pay_date, people: [], error: error.message };
+    entries.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  const jobIds = [...new Set(entries.map((e) => e.job_id).filter(Boolean))] as string[];
+  const jobRows = new Map<string, any>();
+  for (let i = 0; i < jobIds.length; i += 150) {
+    const { data } = await supabase
+      .from("job_requests")
+      .select("id, event_name, job_no, client, venue, venue_address, venue_address_2, city, state, venue_zip, city_state")
+      .in("id", jobIds.slice(i, i + 150));
+    for (const j of (data ?? []) as any[]) jobRows.set(j.id, j);
+  }
+  const keys = [...new Set(entries.map((e) => e.employee_key).filter(Boolean))] as string[];
+  const emp = new Map<string, any>();
+  for (let i = 0; i < keys.length; i += 150) {
+    const { data } = await supabase
+      .from("employees")
+      .select("employee_key, full_name, first_name, preferred_name, last_name, email, phone")
+      .in("employee_key", keys.slice(i, i + 150));
+    for (const e of (data ?? []) as any[]) emp.set(e.employee_key, e);
+  }
+  const names = new Map([...jobRows].map(([id, j]) => [id, j.event_name ?? j.job_no ?? ""]));
+  const grouped = groupRunEntries(entries, new Map(), names, new Map(
+    [...emp].map(([k, e]) => [k, { name: e.full_name, first: e.preferred_name || e.first_name, email: e.email }]),
+  ));
+  const people: RunRecipient[] = grouped.map((g) => {
+    const e = emp.get(g.employeeKey) ?? {};
+    const jobs = g.jobIds.map((id) => jobRows.get(id)).filter(Boolean);
+    return {
+      employee_key: g.employeeKey,
+      name: g.name,
+      first_name: e.first_name ?? g.firstName,
+      preferred_name: e.preferred_name ?? null,
+      last_name: e.last_name ?? null,
+      email: g.email,
+      phone: e.phone ?? null,
+      hours: g.hours,
+      shifts: g.shifts,
+      jobId: jobs.length === 1 ? jobs[0].id : null,
+      job: jobs.length === 1 ? jobs[0] : jobs.length > 1 ? { event_name: jobs.map((j: any) => j.event_name ?? j.job_no).join(" & ") } : null,
+    };
+  });
+  return { payDate: run.pay_date, people, error: null };
+}
+
+/** AOS run vs Paychex (server: /api/messages/paychex-check). */
+export async function checkRunAgainstPaychex(runId: string): Promise<{
+  period: { checkDate: string | null; status: string; checkCount: number | null } | null;
+  rows: import("./pay-notices").CompareRow[];
+  text: string;
+  note: string | null;
+  error: string | null;
+}> {
+  const token = await accessToken();
+  try {
+    const res = await fetch("/api/messages/paychex-check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify({ runId }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) return { period: null, rows: [], text: "", note: null, error: json.error ?? `HTTP ${res.status}` };
+    return { period: json.period, rows: json.rows ?? [], text: json.text ?? "", note: json.note ?? null, error: null };
+  } catch (e) {
+    return { period: null, rows: [], text: "", note: null, error: e instanceof Error ? e.message : "Network error" };
+  }
+}

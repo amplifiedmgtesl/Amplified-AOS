@@ -70,3 +70,65 @@ view. Then the automated emails use these templates.
 - Fixed: the default preview pay date showed Saturday in the evening (UTC). Now the local Friday.
 - Fixed: the result of "Send test to me" showed at the top of the page, out of view. Now it shows beside the button (✓ / ✗), and the button reads "Sending…" while it works.
 - Dev only: jobrien882@gmail.com was made admin on dev so the Gmail test could be sent. It was "payroll" before.
+
+## Unattended build, night of 12/15 (branch feature/aos-email, NOT on dev)
+
+Built: **Messages** (inbox + conversation + reply in place), **New email** (people / typed address /
+job crew), **inbound mail** into AOS, **pay emails from a payroll run**, and the **AOS vs Paychex
+check** for Connor. Nothing sends by itself; every email is reviewed and sent by a person.
+
+### What you need to do before it works on dev
+
+1. OK to push `feature/aos-email` to `dev`.
+2. Apply nothing: migration `20261216a_message_threads` is **already applied to dev** (prod later, with the promotion).
+3. Resend → Webhooks → add endpoint `https://dev.amplified-aos.com/api/messages/inbound`, event
+   **email.received**. Copy its signing secret.
+4. Vercel → amplified-aos → Settings → Environment Variables: `RESEND_WEBHOOK_SECRET` = that secret,
+   **Preview** only. Then redeploy dev (env vars apply to new builds only).
+5. Check the Resend API key is **Full access** (reading received mail needs it; "Sending access" won't).
+6. Receiving DNS is already done (MX → Resend, catch-all confirmed 12/13). Nothing to add.
+
+### Judgement calls (change any of them)
+
+1. **Replies come back through a Reply-To address** `reply-<code>@amplified-aos.com`; From stays
+   `Amplified Jobs <jobs@amplified-aos.com>`. Keeps the sender the same for reputation and for crew to
+   recognize. Mail sent straight to jobs@ (no code) still lands in Messages as a new conversation.
+2. **No "[Job 123]" tag in subjects.** The reply code plus normal email threading links replies;
+   subjects stay clean. Easy to add if you want it visible.
+3. **One email per person, never one email to many.** Nobody sees other crew addresses, and each
+   reply lands on the right person.
+4. **All office roles (admin, coordinator, payroll) see all conversations** (decision #4 is still open).
+5. **Conversation states:** Needs a person (came in, not answered) → Waiting on them (we sent) → Done.
+   Sending a reply marks it **Done**; an answer from them reopens it as Needs a person.
+6. **Auto-replies** (out of office, bounces) are filed but don't land in Needs a person.
+7. **Matching unknown senders:** only when exactly one employee has that email address. Otherwise
+   it stays unlinked; **Link person / job** on the conversation fixes it.
+8. **Sensitive numbers are hidden on the way in** (SSN pattern, card/bank-length digit runs →
+   "[number hidden …1234]") before anything is stored. The original stays only in Resend.
+9. **Attachments:** names only for now; open the email in Resend to get the file.
+10. **Test system:** a group send delivers only the **first** email (to you) and logs the rest as
+    skipped "test_bulk", so testing "Email crew" doesn't send you 40 emails.
+11. **notification_log is now readable by office roles only** (it was open to any signed-in user).
+12. **Pay emails are manual:** buttons on a finalized payroll run open New email with everyone
+    ticked. Hours are the run's paid hours (payroll adjustments win). Payroll has no clock times, so
+    the "Hours received" line shows the job instead of start–end.
+13. **AOS vs Paychex** matches the run's pay date to Paychex's check date (else the next regular
+    payroll after it) and compares **hours only**. No dollar amounts leave the server (decision #10).
+    "Email the differences" opens New email filled in; you choose who it goes to (decision #11).
+14. **Phase 6 (the assistant) not built**: waits on decision #12. **Phase 7 (texting) not built**.
+
+### Checked
+
+- Typecheck clean; full test suite passes (new tests: reply codes, quoted-text trimming, number
+  hiding, webhook signatures, auto-reply detection, pay-period matching, AOS vs Paychex compare).
+- Feature preview built on Vercel; /messages loads; inbound refuses without the secret (503);
+  send refuses without sign-in (401).
+- Paychex: read the real pay-period and check data shapes (read-only) to build the matching.
+
+### Not checked
+
+- **Nothing clicked through in a browser** (needs a signed-in user on a preview with this branch).
+  First test once on dev: Messages → New email → send to yourself → reply from Gmail → it should
+  show in Needs a person within a few seconds.
+- The Paychex check against a real run: dev has one old run (5/29). Try it on a recent run after
+  the promotion, or ask me to point dev at a copy.

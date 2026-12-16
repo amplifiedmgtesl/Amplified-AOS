@@ -28,10 +28,12 @@ import {
 import {
   loadEmployee,
   loadJobCrew,
+  loadRunRecipients,
   loadShiftsForPeople,
   sendEmails,
   summarizeSend,
   type Recipient,
+  type RunRecipient,
   type SendResultRow,
 } from "@/lib/messages/messages-store";
 import { shortDate, dayName } from "@/lib/messages/values";
@@ -42,6 +44,14 @@ interface Row extends Recipient {
   /** stable id for the list: employee_key or the typed address */
   rid: string;
   checked: boolean;
+}
+
+/**
+ * Payroll lines have no clock times: in a pay email swap a template's
+ * "[start]–[end]" for the job name, which they do have.
+ */
+function runItemLine(line: string): string {
+  return line.replace(/\[\s*start\s*\]\s*[–-]\s*\[\s*end\s*\]/i, "[job]");
 }
 
 function nextFriday(): string {
@@ -74,6 +84,11 @@ export default function MessageCompose() {
   const [senderName, setSenderName] = useState("");
   const [payDate, setPayDate] = useState(nextFriday());
   const [previewIndex, setPreviewIndex] = useState(0);
+  // Pay emails: ?run=<payroll run id> fills the list from the run, each
+  // person with their own shifts, jobs and paid hours (PAY-NOTICES.md).
+  const runId = params.get("run");
+  const [runPeople, setRunPeople] = useState<Map<string, RunRecipient>>(new Map());
+  const [runError, setRunError] = useState<string | null>(null);
 
   const [sending, setSending] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -81,7 +96,39 @@ export default function MessageCompose() {
 
   // ── Load ──────────────────────────────────────────────────────────────
   useEffect(() => {
-    listTemplates().then(({ templates }) => setTemplates(templates));
+    listTemplates().then(({ templates }) => {
+      setTemplates(templates);
+      const key = params.get("template");
+      const t = key ? templates.find((x) => x.key === key || x.id === key) : null;
+      if (t) {
+        setTemplateId(t.id);
+        setSubject(t.subject);
+        setBody(t.body);
+        setItemLine(runId ? runItemLine(t.itemLine) : t.itemLine);
+      }
+    });
+    if (runId) {
+      loadRunRecipients(runId).then(({ payDate, people, error }) => {
+        setRunError(error);
+        if (payDate) setPayDate(payDate);
+        setRunPeople(new Map(people.map((p) => [p.employee_key!, p])));
+        setRows(people.map((p) => ({ ...p, rid: p.employee_key!, checked: true })));
+      });
+    }
+    // Prefilled by another screen (Payroll → Paychex check → Email differences).
+    try {
+      const raw = sessionStorage.getItem("aos.compose.prefill");
+      if (raw) {
+        sessionStorage.removeItem("aos.compose.prefill");
+        const pre = JSON.parse(raw) as { to?: string; subject?: string; body?: string };
+        if (pre.subject) setSubject(pre.subject);
+        if (pre.body) setBody(pre.body);
+        const a = (pre.to ?? "").trim().toLowerCase();
+        if (EMAIL_RE.test(a)) {
+          setRows((cur) => (cur.some((r) => r.rid === a) ? cur : [...cur, { employee_key: null, name: a, first_name: null, preferred_name: null, last_name: null, email: a, phone: null, rid: a, checked: true }]));
+        }
+      }
+    } catch { /* storage unavailable */ }
     loadCompany().then(setCompany);
     loadSenderName().then(setSenderName);
     listPreviewJobs().then(setJobs);
@@ -133,7 +180,7 @@ export default function MessageCompose() {
     if (t) {
       setSubject(t.subject);
       setBody(t.body);
-      setItemLine(t.itemLine);
+      setItemLine(runId ? runItemLine(t.itemLine) : t.itemLine);
     }
     setOutcome(null);
   }
@@ -187,18 +234,19 @@ export default function MessageCompose() {
   // Fill for everyone being sent to; any failure blocks Send.
   const filled = useMemo(() => {
     return sendable.map((r) => {
-      const shifts = r.employee_key ? shiftsByKey.get(r.employee_key) ?? [] : [];
+      const fromRun = r.employee_key ? runPeople.get(r.employee_key) : undefined;
+      const shifts = fromRun ? fromRun.shifts : r.employee_key ? shiftsByKey.get(r.employee_key) ?? [] : [];
       const { values, items } = buildValues({
         person: r.employee_key ? { first_name: r.first_name, preferred_name: r.preferred_name, last_name: r.last_name, full_name: r.name, email: r.email, phone: r.phone } : { email: r.email },
-        job,
+        job: fromRun ? fromRun.job : job,
         shifts,
         company,
         senderName,
-        pay: { payDate },
+        pay: { payDate, totalHours: fromRun ? fromRun.hours : null },
       });
       return { row: r, result: fillTemplate({ subject, body, itemLine }, values, items) as FillResult };
     });
-  }, [sendable, shiftsByKey, job, company, senderName, payDate, subject, body, itemLine]);
+  }, [sendable, shiftsByKey, runPeople, job, company, senderName, payDate, subject, body, itemLine]);
 
   const problems = filled.filter((f) => !f.result.ok);
   const usesPayDate = /\[\s*pay date\s*!?\]/i.test(subject + body);
@@ -215,7 +263,7 @@ export default function MessageCompose() {
         to: f.row.email!.trim(),
         name: f.row.employee_key ? f.row.name : null,
         employeeKey: f.row.employee_key,
-        jobRequestId: jobId || null,
+        jobRequestId: jobId || (f.row.employee_key ? runPeople.get(f.row.employee_key)?.jobId ?? null : null),
         subject: f.result.subject,
         text: f.result.text,
       })),
@@ -237,8 +285,15 @@ export default function MessageCompose() {
           <Link href="/messages" className="secondary" style={{ fontSize: 13 }}>Back to Messages</Link>
         </div>
 
-        <label className="field-label">Job</label>
-        <div className="action-row" style={{ marginBottom: 10 }}>
+        {runId && (
+          <div style={{ marginBottom: 10, fontSize: 13 }}>
+            <strong>From payroll run</strong> · pay date {payDate}{" "}
+            <Link href={`/payroll/${encodeURIComponent(runId)}`}>open run</Link>
+            {runError && <div style={{ color: "#b91c1c" }}>{runError}</div>}
+          </div>
+        )}
+        {!runId && <label className="field-label">Job</label>}
+        {!runId && <div className="action-row" style={{ marginBottom: 10 }}>
           <select value={jobId} onChange={(e) => { setJobId(e.target.value); setDayFilter(""); }} style={{ flex: 1 }} title="Fills [job], [venue], [dates] and each person's own days">
             <option value="">(no job)</option>
             {jobs.map((j) => (
@@ -246,7 +301,7 @@ export default function MessageCompose() {
             ))}
           </select>
           <button className="secondary" onClick={addCrew} disabled={!jobId} title="Add everyone assigned to this job">+ Crew</button>
-        </div>
+        </div>}
 
         <label className="field-label">To</label>
         <div style={{ position: "relative", marginBottom: 6 }}>

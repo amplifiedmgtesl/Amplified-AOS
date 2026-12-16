@@ -14,6 +14,8 @@
 
 import type { PaychexWorker } from "./sync-plan";
 import { planFill, type AosFill, type FillPlan } from "./fill";
+import type { PaychexPeriod, PaychexCheckLite } from "@/lib/messages/pay-notices";
+import { paychexCheckHours } from "@/lib/messages/pay-notices";
 
 const BASE = "https://api.paychex.com";
 const PAGE = 50;          // Paychex rejects limit > 50 with HTTP 400
@@ -297,4 +299,49 @@ export async function fillPaychexWorker(workerId: string, aos: AosFill, live: bo
     r.error ? errors.push(`hire details: ${r.error}`) : done.push(...plan.fills.filter((f) => f !== "phone" && f !== "address"));
   }
   return { plan, done, errors };
+}
+
+// ── Pay periods and checks (pay emails, Connor's heads-up) ──────────────
+// Only check dates, status and hours per worker leave this file. Net pay,
+// rates, amounts and taxes are dropped here.
+
+
+/** Pay periods whose check dates fall between from and to (YYYY-MM-DD). */
+export async function fetchPayPeriods(from: string, to: string): Promise<PaychexPeriod[]> {
+  const token = await getToken();
+  const companyId = await companyIdFor(token);
+  const json = await get(token, `/companies/${encodeURIComponent(companyId)}/payperiods?from=${from}T00:00:00Z&to=${to}T00:00:00Z`);
+  return ((json?.content ?? []) as any[]).map((p) => ({
+    payPeriodId: String(p.payPeriodId),
+    status: String(p.status ?? ""),
+    startDate: p.startDate ? String(p.startDate).slice(0, 10) : null,
+    endDate: p.endDate ? String(p.endDate).slice(0, 10) : null,
+    checkDate: p.checkDate ? String(p.checkDate).slice(0, 10) : null,
+    submitByDate: p.submitByDate ? String(p.submitByDate).slice(0, 10) : null,
+    checkCount: p.checkCount == null ? null : Number(p.checkCount),
+    description: p.description ?? null,
+  }));
+}
+
+/** Every check in a pay period, reduced to worker, date and hours. */
+export async function fetchPeriodCheckHours(payPeriodId: string): Promise<PaychexCheckLite[]> {
+  const token = await getToken();
+  const companyId = await companyIdFor(token);
+  const path = (offset: number) =>
+    `/companies/${encodeURIComponent(companyId)}/checks?payperiodid=${encodeURIComponent(payPeriodId)}&offset=${offset}&limit=${PAGE}`;
+  const lite = (c: any): PaychexCheckLite => ({
+    workerId: String(c.workerId ?? ""),
+    checkDate: c.checkDate ? String(c.checkDate).slice(0, 10) : null,
+    hours: paychexCheckHours(c),
+  });
+  const first = await get(token, path(0));
+  const out: PaychexCheckLite[] = ((first?.content ?? []) as any[]).map(lite);
+  const total = Number(first?.metadata?.pagination?.itemCount ?? out.length);
+  const offsets: number[] = [];
+  for (let o = PAGE; o < total; o += PAGE) offsets.push(o);
+  for (let i = 0; i < offsets.length; i += CONCURRENCY) {
+    const pages = await Promise.all(offsets.slice(i, i + CONCURRENCY).map((o) => get(token, path(o))));
+    for (const p of pages) out.push(...((p?.content ?? []) as any[]).map(lite));
+  }
+  return out.filter((c) => c.workerId);
 }

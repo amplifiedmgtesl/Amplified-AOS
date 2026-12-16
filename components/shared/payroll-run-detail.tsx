@@ -2,6 +2,7 @@
 
 import { sentWaiting } from "@/components/shared/payroll-readiness-flag";
 import Link from "next/link";
+import PayrollPayEmails from "@/components/shared/payroll-pay-emails";
 import { useEffect, useMemo, useState } from "react";
 import {
   getPayrollRun,
@@ -840,6 +841,8 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
           </div>
         )}
       </div>
+
+      <PayrollPayEmails runId={runId} status={run.status} payDate={run.payDate} />
 
       {/* Add more entries — draft runs only. Lets the operator pull in
           late-approved entries without voiding + recreating the run. */}

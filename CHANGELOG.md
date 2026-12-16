@@ -2,8 +2,11 @@
 
 What changed and when. Newest entries at the top.
 
-## Unreleased (feature/aos-email — not on dev yet)
+## Unreleased (on dev for testing; not on the live system)
 
+- **New: Messages** (left menu, office users). Every email AOS sends from jobs@amplified-aos.com, and every answer that comes back, in one place. **Needs a person** lists answers nobody has replied to yet. Open one to read it and reply from AOS, in the same email thread; the reply marks it done. Social Security and bank numbers in emails that come in are hidden.
+- **New: New email.** Email one person, several people, or a job's whole crew (**✉️ Email crew** on a job, **✉️ Email** on an employee). Start from a template or write it; each person gets their own email filled in with their own days. Replies come back to Messages, linked to the person and job.
+- **New: crew emails from a payroll run.** On a finalized run: **Hours received…** and **Paid…** open the emails for everyone in the run to review and send, and **Check against Paychex** lists anyone whose hours differ from Paychex, or who's missing, before the crew is told they're paid.
 - **New: Maintenance → Email Templates** (admins). The wording of the emails AOS will send from jobs@amplified-aos.com lives here, so it can be changed without a programmer. Pick a person and a job to see the email filled in as you type, and **Send test to me** to see it in your inbox. Five starting templates are in place: Hours received, Paid, Paychex invite reminder, Application received, and Job details for crew. Nothing sends them yet.
 - Behind the scenes: email sending is now off unless it's switched on, and email sent from the test system goes to the person testing instead of the real address.
 

@@ -469,6 +469,14 @@ Anything less certain is never linked automatically. It's shown for a person to 
 
 Time that's in a payroll run is locked on Timekeeping. To change it, the run must be **Void**ed first.
 
+### Crew emails from a payroll run {#pay-emails}
+
+Once a run is **finalized**, its page has **✉️ Crew emails**. Nothing is sent until you send it.
+
+- **Hours received…** opens New email with everyone in the run ticked, each with their own days, jobs, hours and the pay date. Review and send.
+- **Check against Paychex** compares this run with what Paychex has for the same pay date, person by person, by hours. It lists anyone in AOS but not in Paychex (they'd go unpaid), different hours, people with no Paychex worker ID, and people in Paychex but not in this run. **Email the differences…** opens New email with the list filled in; add who it goes to.
+- **Paid…** opens the "Paid" email for everyone. Run the Paychex check first.
+
 ## Onboarding: new crew into Paychex {#onboarding}
 
 **Who:** Admins, and anyone with **Onboarding** ticked on their user (Maintenance → Users). Only admins can **Merge**.
