@@ -497,6 +497,32 @@ Anything less certain is never linked automatically. It's shown for a person to 
 - After a send the row shows **Sent … · waiting**. Paychex has emailed them; once they finish setting up, their Payroll ID is filled in automatically and they drop off the list (AOS looks them up in Paychex directly, at most once an hour).
 - **Fill Paychex blanks** (admins): for everyone already sent to Paychex, shows what Paychex is missing that AOS has, then fills it when you OK it. It only fills empty fields and never changes anything already in Paychex. Hire details are only filled for people who aren't active yet. It takes a few minutes for everyone.
 
+## Messages: email from AOS {#messages}
+
+**Messages** holds every email AOS sends from **jobs@amplified-aos.com** and every answer that comes back. Each conversation is one person, linked to their employee record and the job when AOS knows them.
+
+- **Needs a person:** mail that came in and nobody has answered yet. Start here.
+- **Waiting on them:** emails sent from AOS. A reply moves the conversation back to Needs a person.
+- **Done:** answered or closed. **Mark done** closes one without replying; **Reopen** puts it back.
+
+Open a conversation to read it and reply. **Send reply** sends from jobs@amplified-aos.com in the same thread and marks it done. You can start from a template; any fill-in that can't be filled shows in red and stops the send. Quoted earlier emails are hidden: **Show quoted text** shows them.
+
+When an email comes from an address AOS doesn't know, use **Link person / job** to attach it to the right person and job.
+
+AOS hides Social Security numbers and bank or card numbers in emails it receives (🔒 shows when it did). Attachments are listed by name.
+
+### New email {#new-email}
+
+**✉️ New email** on Messages, **✉️ Email** on an employee, or **✉️ Email crew** on a job.
+
+1. Pick a **Job** if it's about one: it fills [job], [venue] and each person's own days. **+ Crew** adds everyone assigned. **All days** narrows to one day's crew.
+2. Add people by name, or type an email address. Untick anyone who shouldn't get it. People with no email address are listed and skipped.
+3. Pick a **Template** or write it. Changes here are for this send only; the template itself changes under Maintenance → Email Templates.
+4. Check the **preview** on the right. With several people, **‹ ›** steps through each one's email.
+5. **Send**. With more than one person it asks you to confirm. Each person gets their own email, so nobody sees the others' addresses, and replies come back here to the right person and job.
+
+On the dev (preview) system every email goes to you instead, and only the first of a group is delivered.
+
 ## Health Check {#health}
 
 **What it is:** AOS checks every job automatically for problems that would cause trouble later: missing times, crew who aren't set up properly, gaps in the rate card. You'll see the results in two places:

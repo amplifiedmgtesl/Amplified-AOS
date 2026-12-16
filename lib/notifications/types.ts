@@ -72,7 +72,8 @@ export type SkipReason =
   | "no_address" // recipient has no email/phone for this channel
   | "opted_out" // recipient.smsOptOut
   | "no_template" // event has no renderer for this channel
-  | "no_test_address"; // test system (not production) with nowhere safe to redirect the email
+  | "no_test_address" // test system (not production) with nowhere safe to redirect the email
+  | "test_bulk"; // test system: a send to many people delivers only the first one (to the sender)
 
 export interface NotifyChannelResult {
   channel: NotificationChannel;

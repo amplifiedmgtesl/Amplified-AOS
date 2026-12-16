@@ -890,6 +890,16 @@ export default function JobDetail({
               Print
             </button>
           )}
+          {editingId && !basePath.startsWith("/lead") && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => { window.location.href = `/messages/new?job=${encodeURIComponent(editingId)}`; }}
+              title="Email this job's crew from jobs@amplified-aos.com, one email each"
+            >
+              ✉️ Email crew
+            </button>
+          )}
           {editingId && form.addToCalendar && (
             <button
               onClick={sendToGoogleCalendar}

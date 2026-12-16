@@ -19,6 +19,7 @@ const ROUTES: [RegExp, string][] = [
   [/^\/invoices/, "invoicing"],
   [/^\/payroll/, "payroll"],
   [/^\/onboarding/, "onboarding"],
+  [/^\/messages/, "messages"],
   [/^\/job-costing/, "reports"],
 ];
 

@@ -28,6 +28,8 @@ export class ResendProvider implements EmailProvider {
     };
     if (msg.text) body.text = msg.text;
     if (msg.cc && msg.cc.length) body.cc = msg.cc;
+    if (msg.replyTo) body.reply_to = msg.replyTo;
+    if (msg.headers && Object.keys(msg.headers).length) body.headers = msg.headers;
     if (msg.attachments && msg.attachments.length) {
       body.attachments = msg.attachments.map((a) => ({
         filename: a.filename,

@@ -17,6 +17,10 @@ export interface EmailMessage {
   subject: string;
   html: string;
   text?: string;
+  /** Where replies go (e.g. a thread's reply-<token>@ address). */
+  replyTo?: string;
+  /** Extra headers, e.g. In-Reply-To / References when answering an email. */
+  headers?: Record<string, string>;
   attachments?: Array<{
     filename: string;
     /** base64-encoded bytes */

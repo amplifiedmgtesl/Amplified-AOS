@@ -200,7 +200,14 @@ export default function EmployeeProfile({
       <div className="card">
         <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", marginBottom: 12, flexWrap: "wrap", gap: 12 }}>
           <h2 className="section-title" style={{ margin: 0 }}>Employee Profile{activeEmployee.fullName ? ` — ${activeEmployee.fullName}` : ""}</h2>
-          <div className="muted" style={{ fontSize: 13 }}>{activeEmployee.employeeKey}</div>
+          <div className="action-row" style={{ gap: 10, alignItems: "baseline" }}>
+            {!basePath.startsWith("/lead") && activeEmployee.employeeKey && (
+              <a className="hide-print" href={`/messages/new?employee=${encodeURIComponent(activeEmployee.employeeKey)}`} title={activeEmployee.email ? `Email ${activeEmployee.email} from jobs@amplified-aos.com` : "No email address on file"} style={{ fontSize: 13 }}>
+                ✉️ Email
+              </a>
+            )}
+            <div className="muted" style={{ fontSize: 13 }}>{activeEmployee.employeeKey}</div>
+          </div>
         </div>
 
         <div style={{ display: "grid", gridTemplateColumns: "180px 1fr", gap: 16, alignItems: "start" }}>

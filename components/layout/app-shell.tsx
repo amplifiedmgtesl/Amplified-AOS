@@ -26,6 +26,7 @@ const nav = [
   ["/master-calendar", "🗓️", "Calendar"],
   ["/clients", "🏢", "Clients"],
   ["/job-requests", "📨", "Jobs"],
+  ["/messages", "✉️", "Messages"],
   ["/quotes", "🧾", "Quotes"],
   ["/invoices", "💵", "Invoices"],
   ["/rate-card", "📋", "Rate Card"],
@@ -120,6 +121,7 @@ export function AppShell({
         const allowed = pathname?.startsWith("/payroll")
           || pathname?.startsWith("/employee-directory")
           || pathname?.startsWith("/job-requests")
+          || pathname?.startsWith("/messages")
           || onboardingOk;
         if (!allowed) {
           window.location.href = "/payroll";
@@ -142,6 +144,7 @@ export function AppShell({
           || pathname?.startsWith("/timekeeping")
           || pathname?.startsWith("/employee-directory")
           || pathname?.startsWith("/changelog")
+          || pathname?.startsWith("/messages")
           || onboardingOk;
         if (!allowed) {
           window.location.href = "/job-requests";
@@ -215,11 +218,11 @@ export function AppShell({
   const onb = (href: string) => canOnboard && href === "/onboarding";
   const visibleNav = userRole === "payroll"
     ? nav.filter(([href]) =>
-        href === "/payroll" || href === "/employee-directory" || href === "/job-requests" || onb(href))
+        href === "/payroll" || href === "/employee-directory" || href === "/job-requests" || href === "/messages" || onb(href))
     : userRole === "coordinator"
     ? nav.filter(([href]) =>
         href === "/master-calendar" || href === "/clients" || href === "/job-requests"
-        || href === "/timekeeping" || href === "/timekeeping/review" || href === "/employee-directory" || onb(href))
+        || href === "/timekeeping" || href === "/timekeeping/review" || href === "/employee-directory" || href === "/messages" || onb(href))
     : userRole === "admin"
     ? nav
     : nav.filter(([href]) => href !== "/onboarding" || onb(href)); // its API is admins + ticked users

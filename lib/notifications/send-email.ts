@@ -16,6 +16,8 @@ import { writeLog, type LogRow } from "./log";
 import { getEmailProvider } from "./providers";
 import { routeEmail } from "./routing";
 import { leftoverBrackets } from "@/lib/messages/fill";
+import { domainOf, replyAddress } from "@/lib/messages/threads";
+import { formatFrom } from "./routing";
 import type { ChannelStatus, SkipReason } from "./types";
 
 export interface SendEmailInput {
@@ -33,6 +35,18 @@ export interface SendEmailInput {
   sentBy?: string | null;
   /** On the test system, a manual send goes to the sender's own address. */
   senderEmail?: string | null;
+  /** The conversation this email belongs to: replies come back to it. */
+  threadId?: string | null;
+  /** The thread's reply token; sets Reply-To to reply-<token>@<our domain>. */
+  replyToken?: string | null;
+  /** When answering an email: its Message-ID, for In-Reply-To / References. */
+  inReplyTo?: string | null;
+  /**
+   * Test system only: this email is one of many in a single send. Only the
+   * first is delivered (to the sender); the rest are logged as skipped, so
+   * a 38-person test doesn't put 38 emails in the tester's inbox.
+   */
+  testBulkSkip?: boolean;
 }
 
 export interface SendEmailResult {
@@ -79,6 +93,8 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
     body: input.text,
     redirected_to: route.redirectedTo,
     withheld_cc: route.withheldCc.length ? route.withheldCc.join(", ") : null,
+    thread_id: input.threadId ?? null,
+    in_reply_to: input.inReplyTo ?? null,
   };
 
   // Last line of defence: never send an email with a bracket left in it.
@@ -86,6 +102,11 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
   if (left.length) {
     const logId = await writeLog({ ...base, status: "failed", error: `unfilled: ${left.join(" ")}` });
     return { status: "failed", skipReason: "unfilled", deliveredTo: null, redirectedTo: null, error: `Not sent: ${left.join(" ")} isn't filled in.`, logId };
+  }
+
+  if (!config.isProduction && input.testBulkSkip) {
+    const logId = await writeLog({ ...base, status: "skipped", skip_reason: "test_bulk" });
+    return { status: "skipped", skipReason: "test_bulk", deliveredTo: null, redirectedTo: route.redirectedTo, logId };
   }
 
   if (!route.deliverTo) {
@@ -107,6 +128,10 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
       subject: input.subject,
       html: input.html,
       text: input.text,
+      replyTo: input.replyToken
+        ? formatFrom(config.fromName, replyAddress(input.replyToken, domainOf(config.fromEmail)))
+        : undefined,
+      headers: input.inReplyTo ? { "In-Reply-To": input.inReplyTo, References: input.inReplyTo } : undefined,
     });
     const logId = await writeLog({
       ...base,
