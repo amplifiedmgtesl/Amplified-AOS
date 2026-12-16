@@ -23,6 +23,7 @@ import { textToHtml } from "@/lib/messages/fill";
 import { bareAddress } from "@/lib/messages/threads";
 import {
   createThread,
+  employeeKeyForEmail,
   lastInboundMessageId,
   officeUserFromToken,
   threadById,
@@ -102,11 +103,13 @@ export async function POST(req: NextRequest) {
       results.push({ to: m.to ?? "", status: "failed", error: "Not an email address." });
       continue;
     }
+    // A typed address that belongs to one employee links the conversation to them.
+    const employeeKey = m.employeeKey ?? (await employeeKeyForEmail(to));
     let thread;
     try {
       thread = await createThread({
         subject: m.subject!.trim(),
-        employeeKey: m.employeeKey ?? null,
+        employeeKey,
         jobRequestId: m.jobRequestId ?? null,
         contactEmail: to,
         contactName: m.name ?? null,
@@ -124,7 +127,7 @@ export async function POST(req: NextRequest) {
       html: textToHtml(m.text!),
       eventType: "manual",
       templateId: body.templateId ?? null,
-      employeeKey: m.employeeKey ?? null,
+      employeeKey,
       jobRequestId: m.jobRequestId ?? null,
       sentBy: me.id,
       senderEmail: me.email,

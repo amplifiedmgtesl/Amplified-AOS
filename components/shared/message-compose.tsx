@@ -112,7 +112,8 @@ export default function MessageCompose() {
         setRunError(error);
         if (payDate) setPayDate(payDate);
         setRunPeople(new Map(people.map((p) => [p.employee_key!, p])));
-        setRows(people.map((p) => ({ ...p, rid: p.employee_key!, checked: true })));
+        // Nobody gets a pay email that says "0 hours": they start unticked and flagged.
+        setRows(people.map((p) => ({ ...p, rid: p.employee_key!, checked: p.hours > 0 })));
       });
     }
     // Prefilled by another screen (Payroll → Paychex check → Email differences).
@@ -341,6 +342,9 @@ export default function MessageCompose() {
                   <span style={{ flex: 1 }}>
                     {r.name}
                     {(r.positions ?? []).length > 0 && <span className="muted"> · {(r.positions ?? []).join(", ")}</span>}
+                    {r.employee_key && runPeople.has(r.employee_key) && !(runPeople.get(r.employee_key)!.hours > 0) && (
+                      <span style={{ color: "#b91c1c" }} title="No paid hours on this run. Check the run before emailing them."> · 0 hrs</span>
+                    )}
                   </span>
                   <span className="muted" style={{ color: r.email ? undefined : "#b91c1c" }}>{r.email || "no email"}</span>
                   <button className="secondary" style={{ padding: "0 6px" }} title="Take off the list" onClick={(e) => { e.preventDefault(); setRows((cur) => cur.filter((x) => x.rid !== r.rid)); }}>×</button>

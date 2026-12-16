@@ -31,7 +31,7 @@ import {
   redactSensitive,
   snippet,
 } from "@/lib/messages/threads";
-import { createThread, threadByToken, touchThread } from "@/lib/messages/threads-server";
+import { createThread, employeeKeyForEmail, threadByToken, touchThread } from "@/lib/messages/threads-server";
 
 export const dynamic = "force-dynamic";
 
@@ -109,17 +109,7 @@ export async function POST(req: NextRequest) {
   if (token) thread = await threadByToken(token);
 
   if (!thread && !fromUs) {
-    let employeeKey: string | null = null;
-    if (from) {
-      const { data: emp } = await supabaseAdmin
-        .from("employees")
-        .select("employee_key")
-        .eq("is_deleted", false)
-        .ilike("email", from)
-        .limit(2);
-      // Only a single clear match: two records with one address is the duplicate-employee case.
-      if (emp && emp.length === 1) employeeKey = (emp[0] as any).employee_key;
-    }
+    const employeeKey = await employeeKeyForEmail(from);
     thread = await createThread({
       subject: baseSubject(subject) || "(no subject)",
       employeeKey,

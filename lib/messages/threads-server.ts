@@ -7,7 +7,7 @@
 
 import "server-only";
 import { supabaseAdmin } from "@/lib/supabase/admin";
-import { newReplyToken, snippet } from "./threads";
+import { newPartOfReply, newReplyToken, snippet } from "./threads";
 
 export interface ThreadRow {
   id: string;
@@ -69,6 +69,22 @@ export async function threadByToken(token: string): Promise<ThreadRow | null> {
   return (data as ThreadRow) ?? null;
 }
 
+/**
+ * The employee who owns an email address, only when exactly one active
+ * record has it (two records with one address is the duplicate-employee case).
+ */
+export async function employeeKeyForEmail(email: string | null | undefined): Promise<string | null> {
+  const e = (email ?? "").trim();
+  if (!e) return null;
+  const { data } = await supabaseAdmin
+    .from("employees")
+    .select("employee_key")
+    .eq("is_deleted", false)
+    .ilike("email", e)
+    .limit(2);
+  return data && data.length === 1 ? ((data[0] as any).employee_key ?? null) : null;
+}
+
 /** After a message in or out: move the thread to the top and set its state. */
 export async function touchThread(
   id: string,
@@ -77,7 +93,7 @@ export async function touchThread(
   const patch: Record<string, unknown> = {
     last_message_at: new Date().toISOString(),
     last_direction: change.direction,
-    last_snippet: snippet(change.text),
+    last_snippet: snippet(change.direction === "inbound" ? newPartOfReply(change.text) : change.text),
   };
   if (change.status) patch.status = change.status;
   if (change.unread !== undefined) patch.unread = change.unread;

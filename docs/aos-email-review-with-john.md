@@ -132,3 +132,18 @@ check** for Connor. Nothing sends by itself; every email is reviewed and sent by
   show in Needs a person within a few seconds.
 - The Paychex check against a real run: dev has one old run (5/29). Try it on a recent run after
   the promotion, or ask me to point dev at a copy.
+
+### Dev test 12/16 (Chrome, signed in as John)
+
+Worked: New email → inbox (5 s); Outlook reply → same conversation, Needs a person; reply from AOS →
+conversation Done; new email to jobs@ → own conversation, linked to the person; Email crew (4 ticked,
+confirm step, 1 sent / 3 logged); Check against Paychex (no Paychex payroll for 5/29, correct);
+Hours received… and Paid… open filled in.
+
+Findings:
+1. Messages list preview line shows Outlook's quoted header ("____ From: … Sent: …"). The
+   conversation view trims it correctly; only the list snippet doesn't.
+2. Pay emails will say "0 hours" for someone with 0 paid hours on the run (dev run has 0.0 hrs with pay).
+3. A conversation started to a typed address isn't linked to the employee who owns it, even when exactly
+   one employee has that address (mail to jobs@ from the same address does link).
+4. Deliverability (not code): of 3 emails to Microsoft 365 today, 2 Inbox, 1 Junk (the AOS reply).

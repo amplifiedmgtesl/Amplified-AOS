@@ -473,7 +473,7 @@ Time that's in a payroll run is locked on Timekeeping. To change it, the run mus
 
 Once a run is **finalized**, its page has **✉️ Crew emails**. Nothing is sent until you send it.
 
-- **Hours received…** opens New email with everyone in the run ticked, each with their own days, jobs, hours and the pay date. Review and send.
+- **Hours received…** opens New email with everyone in the run ticked, each with their own days, jobs, hours and the pay date. Anyone with **0 hrs** on the run starts unticked, marked in red; check the run before emailing them. Review and send.
 - **Check against Paychex** compares this run with what Paychex has for the same pay date, person by person, by hours. It lists anyone in AOS but not in Paychex (they'd go unpaid), different hours, people with no Paychex worker ID, and people in Paychex but not in this run. **Email the differences…** opens New email with the list filled in; add who it goes to.
 - **Paid…** opens the "Paid" email for everyone. Run the Paychex check first.
 
@@ -524,7 +524,7 @@ AOS hides Social Security numbers and bank or card numbers in emails it receives
 **✉️ New email** on Messages, **✉️ Email** on an employee, or **✉️ Email crew** on a job.
 
 1. Pick a **Job** if it's about one: it fills [job], [venue] and each person's own days. **+ Crew** adds everyone assigned. **All days** narrows to one day's crew.
-2. Add people by name, or type an email address. Untick anyone who shouldn't get it. People with no email address are listed and skipped.
+2. Add people by name, or type an email address, including someone who isn't in AOS yet (their reply still comes back here, linked to the job). A typed address that belongs to one employee is linked to them. Untick anyone who shouldn't get it. People with no email address are listed and skipped.
 3. Pick a **Template** or write it. Changes here are for this send only; the template itself changes under Maintenance → Email Templates.
 4. Check the **preview** on the right. With several people, **‹ ›** steps through each one's email.
 5. **Send**. With more than one person it asks you to confirm. Each person gets their own email, so nobody sees the others' addresses, and replies come back here to the right person and job.
