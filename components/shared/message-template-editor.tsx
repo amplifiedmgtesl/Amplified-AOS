@@ -63,6 +63,10 @@ export default function MessageTemplateEditor() {
   const [draft, setDraft] = useState<MessageTemplate | null>(null); // being edited
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  // Result of "Send test to me", shown beside the button (the top notice is
+  // usually scrolled out of view down there).
+  const [sendResult, setSendResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [sending, setSending] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
   // Preview context
@@ -128,6 +132,7 @@ export default function MessageTemplateEditor() {
   function patch(p: Partial<MessageTemplate>) {
     setDraft((d) => (d ? { ...d, ...p } : d));
     setNotice(null);
+    setSendResult(null);
   }
 
   function pickTemplate(id: string) {
@@ -136,6 +141,7 @@ export default function MessageTemplateEditor() {
     setSaved(t);
     setDraft(t ? { ...t } : null);
     setNotice(null);
+    setSendResult(null);
     setConfirmRemove(false);
   }
 
@@ -144,6 +150,7 @@ export default function MessageTemplateEditor() {
     setSaved(null);
     setDraft(blankTemplate());
     setNotice(null);
+    setSendResult(null);
     setConfirmRemove(false);
   }
 
@@ -189,7 +196,8 @@ export default function MessageTemplateEditor() {
   async function sendTest() {
     if (!draft || !preview?.ok) return;
     setBusy(true);
-    setNotice(null);
+    setSending(true);
+    setSendResult(null);
     try {
       const token = await accessToken();
       const res = await fetch("/api/messages/test-send", {
@@ -204,14 +212,15 @@ export default function MessageTemplateEditor() {
         }),
       });
       const r = await res.json();
-      if (!res.ok) setNotice({ ok: false, text: r.error ?? "Test email failed." });
-      else if (r.status === "sent") setNotice({ ok: true, text: `Test sent to ${r.to}.` });
-      else if (r.status === "queued") setNotice({ ok: false, text: "Not sent: email sending is switched off on this system. It's in the log." });
-      else setNotice({ ok: false, text: r.error ?? `Not sent (${r.skipReason ?? r.status}).` });
+      if (!res.ok) setSendResult({ ok: false, text: r.error ?? "Test email failed." });
+      else if (r.status === "sent") setSendResult({ ok: true, text: `Test sent to ${r.to}.` });
+      else if (r.status === "queued") setSendResult({ ok: false, text: "Not sent: email sending is switched off on this system. It's in the log." });
+      else setSendResult({ ok: false, text: r.error ?? `Not sent (${r.skipReason ?? r.status}).` });
     } catch (e: any) {
-      setNotice({ ok: false, text: String(e?.message ?? e) });
+      setSendResult({ ok: false, text: String(e?.message ?? e) });
     } finally {
       setBusy(false);
+      setSending(false);
     }
   }
 
@@ -407,8 +416,13 @@ export default function MessageTemplateEditor() {
                 disabled={busy || !preview?.ok || !preview.subject || !preview.text.trim()}
                 title={sendBlockedReason || "Sends this preview to your own email address only."}
               >
-                Send test to me
+                {sending ? "Sending…" : "Send test to me"}
               </button>
+              {sendResult && (
+                <span role="status" style={{ color: sendResult.ok ? "#2a5a31" : "#b91c1c", fontSize: 13, fontWeight: 600, alignSelf: "center" }}>
+                  {sendResult.ok ? "✓ " : "✗ "}{sendResult.text}
+                </span>
+              )}
             </div>
           </div>
         </div>

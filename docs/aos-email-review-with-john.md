@@ -62,3 +62,11 @@ Plan: `~/amplified/aos-email/PLAN.md` §3c, §7b, §10.
 
 New email window (person / job crew / report PDF), reply addresses + `[Job N]` tags, message log
 view. Then the automated emails use these templates.
+
+## Live test on dev, 12/15
+
+- Test send works end to end: Resend accepted it; the AOS log shows sent; it arrived.
+- **Outlook (synergypro.com) put it in Junk. Gmail put it in the Inbox.** The domain's SPF/DKIM/DMARC records are in place; the likely cause is a brand-new domain with no sending history. Before real crew emails: start with a small steady volume.
+- Fixed: the default preview pay date showed Saturday in the evening (UTC). Now the local Friday.
+- Fixed: the result of "Send test to me" showed at the top of the page, out of view. Now it shows beside the button (✓ / ✗), and the button reads "Sending…" while it works.
+- Dev only: jobrien882@gmail.com was made admin on dev so the Gmail test could be sent. It was "payroll" before.
