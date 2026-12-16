@@ -46,7 +46,9 @@ function nextFriday(): string {
   const d = new Date();
   const add = (5 - d.getDay() + 7) % 7 || 7;
   d.setDate(d.getDate() + add);
-  return d.toISOString().slice(0, 10);
+  // Local date, not toISOString(): in the evening (US time) UTC is already
+  // tomorrow, which showed Saturday instead of Friday.
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
 function same(a: MessageTemplate | null, b: MessageTemplate | null) {
