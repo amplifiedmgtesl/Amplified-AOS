@@ -37,6 +37,10 @@ export function routeEmail(i: RouteInput): RouteOutcome {
   if (i.isProduction) {
     return { deliverTo: i.to, cc, redirectedTo: null, withheldCc: [] };
   }
+  // Resend's own test addresses (bounced@, complained@, delivered@resend.dev)
+  // reach no one; they exist to produce bounce and spam events. Let them
+  // through on the test system so those can be tested.
+  if (/@resend\.dev$/i.test(i.to.trim())) return { deliverTo: i.to.trim(), cc: [], redirectedTo: null, withheldCc: cc };
   const test = (i.testAddress ?? "").trim();
   if (!test) return { deliverTo: null, cc: [], redirectedTo: null, withheldCc: cc };
   return {

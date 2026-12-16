@@ -21,6 +21,8 @@ import {
   type EmployeeDocument as EmployeeDocRow,
 } from "@/lib/storage/employee-documents";
 import { US_STATES } from "@/lib/constants";
+import { problemLabel } from "@/lib/messages/delivery";
+import { loadEmailProblems, type EmailProblem } from "@/lib/messages/messages-store";
 import type { EmployeeRecord } from "@/lib/store/types";
 import { useRouter } from "next/navigation";
 
@@ -74,6 +76,17 @@ export default function EmployeeProfile({
   const employees = useMemo(() => activeEmployees(), [refreshKey]);
   const activeEmployee = employees.find((e) => e.employeeKey === employeeKey) || null;
 
+
+  // Email that isn't reaching them (bounced, spam report, blocked): shown under Email.
+  const [emailProblem, setEmailProblem] = useState<EmailProblem | null>(null);
+  const savedEmail = (activeEmployee?.email ?? "").trim().toLowerCase();
+  useEffect(() => {
+    setEmailProblem(null);
+    if (!savedEmail) return;
+    let live = true;
+    loadEmailProblems([savedEmail]).then((m) => { if (live) setEmailProblem(m.get(savedEmail) ?? null); });
+    return () => { live = false; };
+  }, [savedEmail]);
 
   // Load this employee's documents when the selection changes.
   useEffect(() => {
@@ -238,6 +251,11 @@ export default function EmployeeProfile({
                   style={APPLIED_NOTE} onClick={() => updateActiveField("email", appliedDiff.email!)}>
                   Applied with: {appliedDiff.email}
                 </button>
+              )}
+              {emailProblem && (
+                <div style={{ color: "#b91c1c", fontSize: 12, marginTop: 2 }} title="AOS's email isn't reaching this address. Fix the address, or call them.">
+                  {problemLabel(emailProblem)}
+                </div>
               )}</div>
             <div style={{ gridColumn: "1 / -1" }}><small>Address</small><input value={activeEmployee.address || ""} onChange={(e)=>updateActiveField("address", e.target.value)} placeholder="Street address (and apt/suite if applicable)" /></div>
             <div><small>City</small><input value={activeEmployee.city || ""} onChange={(e)=>updateActiveField("city", e.target.value)} /></div>

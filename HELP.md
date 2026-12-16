@@ -519,6 +519,8 @@ When an email comes from an address AOS doesn't know, use **Link person / job** 
 
 AOS hides Social Security numbers and bank or card numbers in emails it receives (🔒 shows when it did). Attachments are listed by name.
 
+**Did it arrive?** Each email AOS sends shows **✓ Delivered** once their mail server takes it. If it doesn't arrive, the email says **Didn't arrive** and why (mailbox doesn't exist, mailbox full, marked as spam, blocked after earlier bounces), and the conversation goes back to **Needs a person** so someone can fix the address or call them. An address that bounced, reported spam or is blocked is marked in red on the person's profile under Email and in the To list of New email, where it starts unticked. Fixing the email address clears it; so does a later email to it that arrives. Gmail doesn't report spam marks, so those can't show.
+
 ✉️ in the list marks an email. Texts (💬) and voicemail (📞) will show in the same list once the phone service is connected.
 
 ### New email {#new-email}

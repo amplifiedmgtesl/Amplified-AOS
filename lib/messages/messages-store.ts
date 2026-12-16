@@ -44,6 +44,9 @@ export interface LogMessage {
   body_snippet: string | null;
   redirected_to: string | null;
   error: string | null;
+  /** What happened after sending (Resend's report): delivered, bounced, ... */
+  delivery: string | null;
+  delivery_note: string | null;
   attachments: { filename: string | null; content_type: string | null; size: number | null }[] | null;
   sent_by: string | null;
   created_at: string;
@@ -79,7 +82,7 @@ export async function loadThread(id: string): Promise<{ thread: ThreadSummary | 
   if (error || !t) return { thread: null, messages: [], error: error?.message ?? "That conversation wasn't found." };
   const { data: msgs, error: e2 } = await supabase
     .from("notification_log")
-    .select("id, direction, status, skip_reason, event_type, to_address, from_address, from_name, subject, body, body_snippet, redirected_to, error, attachments, sent_by, created_at")
+    .select("id, direction, status, skip_reason, event_type, to_address, from_address, from_name, subject, body, body_snippet, redirected_to, error, delivery, delivery_note, attachments, sent_by, created_at")
     .eq("thread_id", id)
     .order("created_at");
   return { thread: t as ThreadSummary, messages: (msgs ?? []) as LogMessage[], error: e2?.message ?? null };
@@ -407,4 +410,26 @@ export async function checkRunAgainstPaychex(runId: string): Promise<{
   } catch (e) {
     return { period: null, rows: [], text: "", note: null, error: e instanceof Error ? e.message : "Network error" };
   }
+}
+
+/** Addresses that can't be reached right now (bounced, spam report, blocked), by lower-case address. */
+export interface EmailProblem {
+  email: string;
+  kind: "bounced" | "complained" | "suppressed";
+  reason: string | null;
+  last_at: string;
+}
+
+export async function loadEmailProblems(emails: (string | null | undefined)[]): Promise<Map<string, EmailProblem>> {
+  const list = Array.from(new Set(emails.map((e) => (e ?? "").trim().toLowerCase()).filter(Boolean)));
+  const out = new Map<string, EmailProblem>();
+  for (let i = 0; i < list.length; i += 200) {
+    const { data } = await supabase
+      .from("email_problems")
+      .select("email, kind, reason, last_at")
+      .in("email", list.slice(i, i + 200))
+      .is("cleared_at", null);
+    for (const r of (data ?? []) as EmailProblem[]) out.set(r.email, r);
+  }
+  return out;
 }

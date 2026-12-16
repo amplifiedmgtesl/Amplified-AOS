@@ -10,7 +10,7 @@
  * for this send. Any fill-in left empty for anyone blocks Send.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { fillTemplate, type FillResult } from "@/lib/messages/fill";
@@ -25,13 +25,16 @@ import {
   type MessageTemplate,
   type PersonPick,
 } from "@/lib/messages/templates-store";
+import { problemLabel } from "@/lib/messages/delivery";
 import {
+  loadEmailProblems,
   loadEmployee,
   loadJobCrew,
   loadRunRecipients,
   loadShiftsForPeople,
   sendEmails,
   summarizeSend,
+  type EmailProblem,
   type Recipient,
   type RunRecipient,
   type SendResultRow,
@@ -89,6 +92,27 @@ export default function MessageCompose() {
   const runId = params.get("run");
   const [runPeople, setRunPeople] = useState<Map<string, RunRecipient>>(new Map());
   const [runError, setRunError] = useState<string | null>(null);
+
+  // Addresses that bounced, reported spam or are blocked: shown in red and
+  // unticked once when they first appear, so nobody expects them to get it.
+  const [badAddresses, setBadAddresses] = useState<Map<string, EmailProblem>>(new Map());
+  const untickedForProblem = useRef<Set<string>>(new Set());
+  const emailKey = rows.map((r) => (r.email ?? "").trim().toLowerCase()).filter(Boolean).sort().join(",");
+  useEffect(() => {
+    if (!emailKey) return;
+    let live = true;
+    loadEmailProblems(emailKey.split(",")).then((m) => {
+      if (!live) return;
+      setBadAddresses(m);
+      setRows((cur) => cur.map((r) => {
+        const e = (r.email ?? "").trim().toLowerCase();
+        if (!m.has(e) || untickedForProblem.current.has(r.rid)) return r;
+        untickedForProblem.current.add(r.rid);
+        return { ...r, checked: false };
+      }));
+    });
+    return () => { live = false; };
+  }, [emailKey]);
 
   const [sending, setSending] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -346,7 +370,12 @@ export default function MessageCompose() {
                       <span style={{ color: "#b91c1c" }} title="No paid hours on this run. Check the run before emailing them."> · 0 hrs</span>
                     )}
                   </span>
-                  <span className="muted" style={{ color: r.email ? undefined : "#b91c1c" }}>{r.email || "no email"}</span>
+                  <span className="muted" style={{ color: r.email ? undefined : "#b91c1c" }}>
+                    {r.email || "no email"}
+                    {badAddresses.has((r.email ?? "").trim().toLowerCase()) && (
+                      <span style={{ color: "#b91c1c", display: "block", fontSize: 12 }}>{problemLabel(badAddresses.get((r.email ?? "").trim().toLowerCase())!)}</span>
+                    )}
+                  </span>
                   <button className="secondary" style={{ padding: "0 6px" }} title="Take off the list" onClick={(e) => { e.preventDefault(); setRows((cur) => cur.filter((x) => x.rid !== r.rid)); }}>×</button>
                 </label>
               ))}

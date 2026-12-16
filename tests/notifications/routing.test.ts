@@ -2,6 +2,11 @@ import { describe, expect, it } from "vitest";
 import { formatFrom, isProductionEnv, routeEmail } from "@/lib/notifications/routing";
 
 describe("routeEmail", () => {
+  it("lets Resend's test addresses through on the test system, nothing else", () => {
+    expect(routeEmail({ to: "bounced@resend.dev", cc: ["boss@x.com"], isProduction: false, testAddress: "me@x.com" }).deliverTo).toBe("bounced@resend.dev");
+    expect(routeEmail({ to: "crew@resend.dev.evil.com", isProduction: false, testAddress: "me@x.com" }).deliverTo).toBe("me@x.com");
+  });
+
   it("production delivers to the real address with copies", () => {
     expect(routeEmail({ to: "crew@x.com", cc: ["boss@x.com"], isProduction: true, testAddress: "me@x.com" }))
       .toEqual({ deliverTo: "crew@x.com", cc: ["boss@x.com"], redirectedTo: null, withheldCc: [] });

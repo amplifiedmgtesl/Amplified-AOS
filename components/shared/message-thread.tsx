@@ -231,6 +231,7 @@ export default function MessageThread({ id }: { id: string }) {
                     ? (m.from_name || m.from_address || "Unknown")
                     : `Amplified Jobs${m.sent_by && senders.get(m.sent_by) ? ` (sent by ${senders.get(m.sent_by)})` : m.sent_by ? "" : " (automatic)"}`}
                 </strong>
+                {!inbound && m.delivery === "delivered" && <span className="muted" title="Their mail server accepted it">✓ Delivered</span>}
                 <span className="muted">{stamp(m.created_at)}</span>
               </div>
               {m.subject && <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>{m.subject}</div>}
@@ -247,6 +248,11 @@ export default function MessageThread({ id }: { id: string }) {
               )}
               {inbound && m.error && <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>🔒 {m.error}</div>}
               {note && <div style={{ fontSize: 12, marginTop: 6, color: m.status === "failed" ? "#b91c1c" : "#b45309" }}>{note}</div>}
+              {!inbound && m.delivery && m.delivery !== "delivered" && (
+                <div style={{ fontSize: 12, marginTop: 6, color: m.delivery === "delayed" ? "#b45309" : "#b91c1c" }}>
+                  {m.delivery === "delayed" ? m.delivery_note : `Didn't arrive: ${m.delivery_note ?? m.delivery}`}
+                </div>
+              )}
             </div>
           );
         })}

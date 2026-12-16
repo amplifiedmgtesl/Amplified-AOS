@@ -11,6 +11,9 @@
  *    put the conversation on the "needs a person" list. Out-of-office and
  *    bounce mail is kept but doesn't.
  *
+ * Also takes Resend's delivery events for emails AOS sent (delivered,
+ * bounced, complained, suppressed, failed, delayed): lib/messages/delivery*.
+ *
  * Nothing is sent back automatically (the assistant is phase 6).
  * Responds 200 for anything it has handled or chooses to ignore, so Resend
  * doesn't retry; 5xx only when a retry could help.
@@ -18,6 +21,8 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
+import { isDeliveryEvent } from "@/lib/messages/delivery";
+import { applyDeliveryEvent } from "@/lib/messages/delivery-server";
 import { getConfig } from "@/lib/notifications/config";
 import { verifyWebhook } from "@/lib/notifications/webhook-signature";
 import {
@@ -59,6 +64,11 @@ export async function POST(req: NextRequest) {
     event = JSON.parse(raw);
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  // What happened to an email AOS sent (delivered, bounced, spam report...).
+  if (isDeliveryEvent(event?.type)) {
+    const r = await applyDeliveryEvent(event);
+    return NextResponse.json(r, { status: r.ok ? 200 : 400 });
   }
   if (event?.type !== "email.received") return NextResponse.json({ ignored: event?.type ?? "unknown" });
   const emailId: string | undefined = event?.data?.email_id;
