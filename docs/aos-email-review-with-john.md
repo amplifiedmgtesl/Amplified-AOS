@@ -147,3 +147,17 @@ Findings:
 3. A conversation started to a typed address isn't linked to the employee who owns it, even when exactly
    one employee has that address (mail to jobs@ from the same address does link).
 4. Deliverability (not code): of 3 emails to Microsoft 365 today, 2 Inbox, 1 Junk (the AOS reply).
+
+### Afternoon 12/16 (all on dev, browser-checked)
+
+- Fixes 1–3 above: done (0bcb1f6). John: emails may go to any typed address.
+- Channel groundwork for texts/voicemail (ee27788, migration 20261216b): templates and conversations carry
+  email / sms / voice; tab renamed Message Templates.
+- Delivery tracking (09964b5, migration 20261216c): Resend webhook now also sends delivered, delayed,
+  bounced, complained, suppressed, failed. Checked with delivered@, bounced@, complained@ and
+  suppressed@resend.dev (those four go through as typed on the test system).
+- Messages: Refresh, remembered tab, To/From per message (0857160, 5da1555).
+- Judgement call: only a permanent bounce flags the address; a temporary one (mailbox full) is noted on
+  that email only. A later delivery to the address clears the flag.
+- Before prod: migrations 20261216a, b, c on prod; a second Resend webhook for prod (7 events) with its
+  own secret in Vercel Production.
