@@ -41,8 +41,8 @@ Plan: `~/amplified/aos-email/PLAN.md` §3c, §7b, §10.
    in the message text; no separate signature setting.
 7. **Fill-in list is fixed** (person, job, pay, company, sender, per-shift). A bracket that isn't on
    the list blocks sending, so typos can't go out. Adding a new fill-in is a small code change.
-8. **Line dropping:** a message line whose fill-in is empty is left out; the subject never drops
-   (the empty fill-in becomes blank). Item lines keep their line with a gap.
+8. **Line dropping:** a message line whose fill-in is empty is left out. In the subject every
+   fill-in is required (changed 12/15 after a test went out as "TEST: : your schedule"). Item lines keep their line with a gap.
 9. **Preview hours come from planned times** (no meal deduction). The real "Hours received" email
    will use timesheet hours when it's built.
 10. **Preview job list:** jobs dated in the last 60 days or later (newest first, max 150).

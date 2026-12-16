@@ -612,6 +612,7 @@ To change someone's role or reset their password, click **Edit** next to them. L
 
 How fill-ins work:
 - A line whose fill-in has nothing to fill it is left out, so an email never says "at ." when a job has no venue.
+- Every fill-in in the **Subject** must have something to fill it, or the email can't be sent.
 - Put **!** inside the brackets to make one required, like **[pay date!]**. If it's empty the email can't be sent.
 - A bracket AOS doesn't know (a typo like **[frist name]**) shows in red and the email can't be sent.
 - **[items]** on a line of its own becomes one line per shift. **Line per shift** sets how each line reads, using **[day]**, **[date]**, **[call time]**, **[start]**, **[end]**, **[position]** and **[hours]**.

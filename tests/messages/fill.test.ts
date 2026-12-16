@@ -34,9 +34,17 @@ describe("fillTemplate", () => {
     expect(leftoverBrackets(r.text)).toEqual(["[frist name]"]);
   });
 
-  it("empty optional fill-in in the subject becomes empty, not dropped", () => {
-    const r = fillTemplate({ subject: "[job]  schedule", body: "x" }, {});
-    expect(r.subject).toBe("schedule");
+  it("an empty fill-in in the subject blocks sending", () => {
+    const r = fillTemplate({ subject: "[job]: your schedule", body: "x" }, {});
+    expect(r.subject).toBe("[job]: your schedule");
+    expect(r.missing).toEqual(["job"]);
+    expect(r.ok).toBe(false);
+  });
+
+  it("a filled subject fill-in is fine", () => {
+    const r = fillTemplate({ subject: "[job]: your schedule", body: "x" }, { job: "WWE" });
+    expect(r.subject).toBe("WWE: your schedule");
+    expect(r.ok).toBe(true);
   });
 
   it("expands [items] to one line per item", () => {

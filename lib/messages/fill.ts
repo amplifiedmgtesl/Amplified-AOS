@@ -16,7 +16,8 @@
  * - A bracket AOS doesn't know (a typo like [frist name]) stays and blocks
  *   sending.
  *
- * The subject never drops: an empty optional fill-in becomes "".
+ * Every fill-in in the subject is required: an empty one stays in brackets
+ * and blocks sending (a subject like ": your schedule" never goes out).
  */
 
 export type FillValues = Record<string, string | null | undefined>;
@@ -79,6 +80,7 @@ function fillLine(
   dropWhenEmpty: boolean,
   missing: Set<string>,
   unknown: Set<string>,
+  requireAll = false,
 ): LineOutcome {
   let drop = false;
   const out = line.replace(BRACKET, (whole, rawName: string, bang: string) => {
@@ -89,7 +91,7 @@ function fillLine(
     }
     const v = valueOf(values, name);
     if (v) return v;
-    if (bang) {
+    if (bang || requireAll) {
       missing.add(name);
       return whole;
     }
@@ -110,7 +112,7 @@ export function fillTemplate(
   const missing = new Set<string>();
   const unknown = new Set<string>();
 
-  const subject = fillLine(tpl.subject ?? "", values, false, missing, unknown).line ?? "";
+  const subject = fillLine(tpl.subject ?? "", values, false, missing, unknown, true).line ?? "";
 
   const outLines: string[] = [];
   for (const line of (tpl.body ?? "").replace(/\r\n?/g, "\n").split("\n")) {
