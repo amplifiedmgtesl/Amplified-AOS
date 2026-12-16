@@ -10,8 +10,12 @@ import { supabase } from "@/lib/supabase/client";
 import { loadCompanySettings } from "@/lib/store/company-settings";
 import type { CompanyRow, JobRow, PersonRow, ShiftRow } from "./values";
 
+/** How a message goes: email, or a text (sms). Voicemail is only ever inbound. */
+export type MessageChannel = "email" | "sms";
+
 export interface MessageTemplate {
   id: string;
+  channel: MessageChannel;
   key: string | null;
   name: string;
   description: string;
@@ -26,6 +30,7 @@ export interface MessageTemplate {
 function fromRow(r: any): MessageTemplate {
   return {
     id: r.id,
+    channel: r.channel === "sms" ? "sms" : "email",
     key: r.key ?? null,
     name: r.name ?? "",
     description: r.description ?? "",
@@ -38,11 +43,11 @@ function fromRow(r: any): MessageTemplate {
   };
 }
 
-export async function listTemplates(): Promise<{ templates: MessageTemplate[]; error: string | null }> {
-  const { data, error } = await supabase
-    .from("message_templates")
-    .select("*")
-    .eq("is_active", true)
+/** Active templates; pass a channel for one kind only (the email pickers ask for "email"). */
+export async function listTemplates(channel?: MessageChannel): Promise<{ templates: MessageTemplate[]; error: string | null }> {
+  let q = supabase.from("message_templates").select("*").eq("is_active", true);
+  if (channel) q = q.eq("channel", channel);
+  const { data, error } = await q
     .order("sort_order")
     .order("name");
   if (error) return { templates: [], error: error.message };
@@ -56,6 +61,7 @@ export function newTemplateId(): string {
 export async function saveTemplate(t: MessageTemplate): Promise<string | null> {
   const { error } = await supabase.from("message_templates").upsert({
     id: t.id,
+    channel: t.channel,
     key: t.key,
     name: t.name.trim(),
     description: t.description.trim() || null,

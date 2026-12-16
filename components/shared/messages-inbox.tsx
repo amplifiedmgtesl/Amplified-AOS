@@ -16,6 +16,9 @@ import {
   type ThreadSummary,
 } from "@/lib/messages/messages-store";
 
+const CHANNEL_ICON: Record<string, string> = { email: "✉️", sms: "💬", voice: "📞" };
+const CHANNEL_LABEL: Record<string, string> = { email: "Email", sms: "Text", voice: "Voicemail" };
+
 const FILTERS: { id: InboxFilter; label: string; title: string }[] = [
   { id: "needs_person", label: "Needs a person", title: "Came in and nobody has answered yet" },
   { id: "open", label: "Waiting on them", title: "Sent from AOS; no answer needed yet" },
@@ -65,7 +68,7 @@ export default function MessagesInbox() {
 
   const s = search.trim().toLowerCase();
   const shown = !s ? threads : threads.filter((t) =>
-    [t.subject, t.contact_email, t.contact_name, people.get(t.employee_key ?? ""), jobs.get(t.job_request_id ?? ""), t.last_snippet]
+    [t.subject, t.contact_email, t.contact_phone, t.contact_name, people.get(t.employee_key ?? ""), jobs.get(t.job_request_id ?? ""), t.last_snippet]
       .some((v) => (v ?? "").toLowerCase().includes(s)));
 
   return (
@@ -99,12 +102,13 @@ export default function MessagesInbox() {
             {shown.map((t) => (
               <tr key={t.id} className={`msg-row${t.unread ? " msg-unread" : ""}`} onClick={() => router.push(`/messages/${t.id}`)}>
                 <td style={{ whiteSpace: "nowrap" }}>
+                  <span title={CHANNEL_LABEL[t.channel] ?? "Email"}>{CHANNEL_ICON[t.channel] ?? "✉️"}</span>{" "}
                   <span title={t.last_direction === "inbound" ? "Last message came in" : "Last message went out"}>{t.last_direction === "inbound" ? "↙" : "↗"}</span>{" "}
                   {when(t.last_message_at)}
                 </td>
                 <td>
-                  {people.get(t.employee_key ?? "") || t.contact_name || t.contact_email || "—"}
-                  {!t.employee_key && t.contact_email && <div className="muted" style={{ fontSize: 12, fontWeight: 400 }}>{t.contact_email}</div>}
+                  {people.get(t.employee_key ?? "") || t.contact_name || t.contact_email || t.contact_phone || "—"}
+                  {!t.employee_key && (t.contact_email || t.contact_phone) && <div className="muted" style={{ fontSize: 12, fontWeight: 400 }}>{t.contact_email || t.contact_phone}</div>}
                 </td>
                 <td>
                   {t.subject || "(no subject)"}

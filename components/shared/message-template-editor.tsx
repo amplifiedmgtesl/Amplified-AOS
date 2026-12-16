@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * Maintenance → Email Templates. Admins edit the wording of every email AOS
+ * Maintenance → Message Templates. Admins edit the wording of every email AOS
  * sends and see it filled in for a real person and job as they type.
  * Fill-in rules: lib/messages/fill.ts. Plan: aos-email/PLAN.md §3c.
  */
@@ -30,6 +30,7 @@ type Field = "subject" | "body" | "itemLine";
 function blankTemplate(): MessageTemplate {
   return {
     id: newTemplateId(),
+    channel: "email",
     key: null,
     name: "",
     description: "",

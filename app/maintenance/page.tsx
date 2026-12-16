@@ -17,7 +17,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "master_rate_card",  label: "Master Rate Card",  icon: "🔧" },
   { id: "company_settings",  label: "Company Info",      icon: "🏢" },
   { id: "payroll_export",    label: "Payroll Export",    icon: "💵" },
-  { id: "email_templates",   label: "Email Templates",   icon: "✉️" },
+  { id: "email_templates",   label: "Message Templates", icon: "✉️" },
 ];
 
 export default function MaintenancePage() {

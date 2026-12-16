@@ -519,13 +519,15 @@ When an email comes from an address AOS doesn't know, use **Link person / job** 
 
 AOS hides Social Security numbers and bank or card numbers in emails it receives (🔒 shows when it did). Attachments are listed by name.
 
+✉️ in the list marks an email. Texts (💬) and voicemail (📞) will show in the same list once the phone service is connected.
+
 ### New email {#new-email}
 
 **✉️ New email** on Messages, **✉️ Email** on an employee, or **✉️ Email crew** on a job.
 
 1. Pick a **Job** if it's about one: it fills [job], [venue] and each person's own days. **+ Crew** adds everyone assigned. **All days** narrows to one day's crew.
 2. Add people by name, or type an email address, including someone who isn't in AOS yet (their reply still comes back here, linked to the job). A typed address that belongs to one employee is linked to them. Untick anyone who shouldn't get it. People with no email address are listed and skipped.
-3. Pick a **Template** or write it. Changes here are for this send only; the template itself changes under Maintenance → Email Templates.
+3. Pick a **Template** or write it. Changes here are for this send only; the template itself changes under Maintenance → Message Templates.
 4. Check the **preview** on the right. With several people, **‹ ›** steps through each one's email.
 5. **Send**. With more than one person it asks you to confirm. Each person gets their own email, so nobody sees the others' addresses, and replies come back here to the right person and job.
 
@@ -635,9 +637,9 @@ To change someone's role or reset their password, click **Edit** next to them. L
 - **Job Name column**: what goes in Paychex's Job Name (the job's Event Abbr, its full Event Name, or blank)
 - **Pay components**: the Paychex pay code for W-2 and 1099 regular, overtime and double-time hours. **Copy and paste these from Paychex.** They must match exactly, spaces included, or Paychex rejects the line.
 
-### Email Templates {#email-templates}
+### Message Templates {#email-templates}
 
-**Maintenance → Email Templates** holds the wording of the emails AOS sends from **jobs@amplified-aos.com**. Admins edit them; nothing has to change in the program to change the wording.
+**Maintenance → Message Templates** holds the wording of the emails AOS sends from **jobs@amplified-aos.com**. Admins edit them; nothing has to change in the program to change the wording.
 
 1. Pick a template, or click **+ New template**.
 2. Edit the **Subject** and **Message**. Click a fill-in to drop it in where your cursor is: **[first name]**, **[job]**, **[venue]**, **[pay date]** and so on.

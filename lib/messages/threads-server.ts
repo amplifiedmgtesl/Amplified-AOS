@@ -11,11 +11,13 @@ import { newPartOfReply, newReplyToken, snippet } from "./threads";
 
 export interface ThreadRow {
   id: string;
+  channel: "email" | "sms" | "voice";
   reply_token: string;
   subject: string;
   employee_key: string | null;
   job_request_id: string | null;
   contact_email: string | null;
+  contact_phone: string | null;
   contact_name: string | null;
   status: "open" | "needs_person" | "done";
   unread: boolean;

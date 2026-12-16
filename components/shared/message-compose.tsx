@@ -96,7 +96,7 @@ export default function MessageCompose() {
 
   // ── Load ──────────────────────────────────────────────────────────────
   useEffect(() => {
-    listTemplates().then(({ templates }) => {
+    listTemplates("email").then(({ templates }) => {
       setTemplates(templates);
       const key = params.get("template");
       const t = key ? templates.find((x) => x.key === key || x.id === key) : null;

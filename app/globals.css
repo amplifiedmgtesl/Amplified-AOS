@@ -1282,7 +1282,7 @@ body.show-ids .record-id::before { content: "🆔 "; }
 .print-only-summary{display:none}
 @media print{.print-only-summary{display:block}}
 
-/* Maintenance → Email Templates: editor and preview stack on narrow screens */
+/* Maintenance → Message Templates: editor and preview stack on narrow screens */
 @media (max-width:960px){.template-editor-grid{grid-template-columns:minmax(0,1fr)!important}}
 /* Messages screen (2026-12-16) */
 .field-label{display:block;color:var(--muted);font-size:13px;margin-bottom:4px}

@@ -11,12 +11,17 @@ import { accessToken } from "./templates-store";
 
 export type ThreadStatus = "open" | "needs_person" | "done";
 
+/** Which way a conversation runs. Texts and voicemail arrive with the phone service. */
+export type ThreadChannel = "email" | "sms" | "voice";
+
 export interface ThreadSummary {
   id: string;
+  channel: ThreadChannel;
   subject: string;
   employee_key: string | null;
   job_request_id: string | null;
   contact_email: string | null;
+  contact_phone: string | null;
   contact_name: string | null;
   status: ThreadStatus;
   unread: boolean;
@@ -47,7 +52,7 @@ export interface LogMessage {
 export type InboxFilter = "needs_person" | "open" | "done" | "all";
 
 const THREAD_COLS =
-  "id, subject, employee_key, job_request_id, contact_email, contact_name, status, unread, last_message_at, last_direction, last_snippet";
+  "id, channel, subject, employee_key, job_request_id, contact_email, contact_phone, contact_name, status, unread, last_message_at, last_direction, last_snippet";
 
 export async function listThreads(
   filter: InboxFilter,

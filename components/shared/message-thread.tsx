@@ -91,7 +91,7 @@ export default function MessageThread({ id }: { id: string }) {
 
   useEffect(() => {
     reload();
-    listTemplates().then(({ templates }) => setTemplates(templates));
+    listTemplates("email").then(({ templates }) => setTemplates(templates));
     loadCompany().then(setCompany);
     loadSenderName().then(setSenderName);
     // eslint-disable-next-line react-hooks/exhaustive-deps
