@@ -513,6 +513,8 @@ Anything less certain is never linked automatically. It's shown for a person to 
 - **Waiting on them:** emails sent from AOS. A reply moves the conversation back to Needs a person.
 - **Done:** answered or closed. **Mark done** closes one without replying; **Reopen** puts it back.
 
+The list stays on the tab you last used, also when you come back from a conversation. **↻ Refresh** checks for new messages.
+
 Open a conversation to read it and reply. **Send reply** sends from jobs@amplified-aos.com in the same thread and marks it done. You can start from a template; any fill-in that can't be filled shows in red and stops the send. Quoted earlier emails are hidden: **Show quoted text** shows them.
 
 When an email comes from an address AOS doesn't know, use **Link person / job** to attach it to the right person and job.

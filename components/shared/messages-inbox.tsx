@@ -35,11 +35,22 @@ function when(ts: string): string {
     : d.toLocaleDateString([], { month: "numeric", day: "numeric" }) + " " + d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
+const VIEW_KEY = "aos.messages.view";
+
 export default function MessagesInbox() {
   const router = useRouter();
   const params = useSearchParams();
-  const initial = (params.get("view") as InboxFilter) || "needs_person";
-  const [filter, setFilter] = useState<InboxFilter>(FILTERS.some((f) => f.id === initial) ? initial : "needs_person");
+  // The tab comes from ?view=, else the one last used (kept for this browser
+  // tab, so coming back from a conversation lands on the same list).
+  const isView = (v: string | null): v is InboxFilter => !!v && FILTERS.some((f) => f.id === v);
+  const fromUrl = params.get("view");
+  const [filter, setFilter] = useState<InboxFilter | null>(isView(fromUrl) ? fromUrl : null);
+  const [reloads, setReloads] = useState(0);
+  useEffect(() => {
+    if (filter) return;
+    const remembered = sessionStorage.getItem(VIEW_KEY);
+    setFilter(isView(remembered) ? remembered : "needs_person");
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [people, setPeople] = useState<Map<string, string>>(new Map());
   const [jobs, setJobs] = useState<Map<string, string>>(new Map());
@@ -48,6 +59,7 @@ export default function MessagesInbox() {
   const [search, setSearch] = useState("");
 
   useEffect(() => {
+    if (!filter) return;
     let cancelled = false;
     setLoading(true);
     listThreads(filter).then(async ({ threads, error }) => {
@@ -64,7 +76,13 @@ export default function MessagesInbox() {
       setLoading(false);
     });
     return () => { cancelled = true; };
-  }, [filter]);
+  }, [filter, reloads]);
+
+  useEffect(() => {
+    if (!filter) return;
+    sessionStorage.setItem(VIEW_KEY, filter);
+    if (params.get("view") !== filter) router.replace(`/messages?view=${filter}`);
+  }, [filter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const s = search.trim().toLowerCase();
   const shown = !s ? threads : threads.filter((t) =>
@@ -75,11 +93,12 @@ export default function MessagesInbox() {
     <div className="card">
       <div className="action-row" style={{ marginBottom: 12, gap: 8 }}>
         {FILTERS.map((f) => (
-          <button key={f.id} className={filter === f.id ? "" : "secondary"} title={f.title} onClick={() => { setFilter(f.id); router.replace(`/messages?view=${f.id}`); }}>
+          <button key={f.id} className={filter === f.id ? "" : "secondary"} title={f.title} onClick={() => setFilter(f.id)}>
             {f.label}
           </button>
         ))}
         <input placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} style={{ flex: 1, minWidth: 180 }} />
+        <button className="secondary" title="Check for new messages" disabled={loading} onClick={() => setReloads((n) => n + 1)}>↻ Refresh</button>
         <Link href="/messages/new"><button>✉️ New email</button></Link>
       </div>
 
