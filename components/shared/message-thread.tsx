@@ -234,6 +234,9 @@ export default function MessageThread({ id }: { id: string }) {
                 {!inbound && m.delivery === "delivered" && <span className="muted" title="Their mail server accepted it">✓ Delivered</span>}
                 <span className="muted">{stamp(m.created_at)}</span>
               </div>
+              <div className="muted" style={{ fontSize: 12, marginTop: -4, marginBottom: 6 }}>
+                {inbound ? `From ${m.from_address ?? "unknown address"}` : `To ${m.to_address ?? "no address"}`}
+              </div>
               {m.subject && <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>{m.subject}</div>}
               <div style={{ whiteSpace: "pre-wrap", fontSize: 14 }}>{isOpen ? full : part}</div>
               {inbound && part !== full.trim() && (
