@@ -186,7 +186,7 @@ async function dayTextsForJob(ctx: JobContext, o: { now: Date; dayId?: string; f
       if (ppe && ppeT?.body.trim() && !acked.has(r.employeeKey)) {
         const p = fillFor(ppeT.body, ctx, person, { "ppe link": shortLink(await ppeLink(r.employeeKey)) }, company);
         if (p.ok) {
-          const pr = await sendOne({ person, text: p.text, eventType: "ppe", templateId: ppeT.id, jobId: ctx.job.id, by: o.by, testBulkSkip: true });
+          const pr = await sendOne({ person, text: p.text, eventType: "ppe", templateId: ppeT.id, jobId: ctx.job.id, by: o.by });
           results.push({ kind: "ppe", day: r.eventDate, ...pr });
         }
       }
