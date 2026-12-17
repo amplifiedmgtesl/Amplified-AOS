@@ -22,6 +22,22 @@ const NO = new Set(["N", "NO", "NOPE", "NAH", "CANT", "CANNOT", "NOTHANKS", "NOS
  * Sorts a reply: a plain yes or no is decided; anything else ("yes, but only
  * Thursday") is "read" for a person to read. Emoji thumbs count.
  */
+/**
+ * The answer a reply leads with, and whether it said anything more. "Yes
+ * Friday" is a yes with more to read; "No problem" and "No worries" are yes.
+ */
+export function replyAnswer(text: string | null | undefined): { answer: "yes" | "no" | "read"; more: boolean } {
+  const whole = classifyReply(text);
+  if (whole !== "read") return { answer: whole, more: false };
+  const raw = String(text ?? "").trim();
+  if (/^no\s*(problem|prob|worries|worry)\b/i.test(raw)) return { answer: "yes", more: true };
+  const first = raw.split(/[\s,.!;:-]+/)[0] ?? "";
+  const word = first.toUpperCase().replace(/[^A-Z]/g, "");
+  if (word && YES.has(word)) return { answer: "yes", more: true };
+  if (word && NO.has(word)) return { answer: "no", more: true };
+  return { answer: "read", more: true };
+}
+
 export function classifyReply(text: string | null | undefined): "yes" | "no" | "read" {
   const raw = String(text ?? "").trim();
   if (!raw) return "read";

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  classifyReply, clockLabel, dayTextDue, clockMinutes, dayTextSendAt, dayWord, isLeadPosition, jobTimeZone, localToUtc, randomCode,
+  classifyReply, clockLabel, dayTextDue, replyAnswer, clockMinutes, dayTextSendAt, dayWord, isLeadPosition, jobTimeZone, localToUtc, randomCode,
 } from "@/lib/crew-texts/logic";
 
 describe("reply sorting", () => {
@@ -89,5 +89,17 @@ describe("evening-before: when the timer sends", () => {
   it("booked late at night: holds the text instead of sending at 11 PM", () => {
     expect(dayTextDue("2026-11-19", 6 * 60, tz, new Date("2026-11-19T05:00:00Z"))).toBe(false); // 11 PM
     expect(dayTextDue("2026-11-19", 9 * 60, tz, new Date("2026-11-19T14:15:00Z"))).toBe(true); // 8:15 AM, arrival 9 AM
+  });
+});
+
+describe("replyAnswer: the answer a reply leads with", () => {
+  it("records the leading yes or no and flags extra words", () => {
+    expect(replyAnswer("Yes")).toEqual({ answer: "yes", more: false });
+    expect(replyAnswer("Yes Friday")).toEqual({ answer: "yes", more: true });
+    expect(replyAnswer("yes, fri and sat")).toEqual({ answer: "yes", more: true });
+    expect(replyAnswer("No sorry working elsewhere")).toEqual({ answer: "no", more: true });
+    expect(replyAnswer("No problem")).toEqual({ answer: "yes", more: true });
+    expect(replyAnswer("What time?")).toEqual({ answer: "read", more: true });
+    expect(replyAnswer("Nobody told me")).toEqual({ answer: "read", more: true });
   });
 });

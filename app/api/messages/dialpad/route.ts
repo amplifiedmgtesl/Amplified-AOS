@@ -135,12 +135,13 @@ async function handleSms(e: Record<string, any>) {
     return NextResponse.json({ error: "Couldn't save the text" }, { status: 500 });
   }
   // A reply to an invite or an evening-before text: record the answer. A
-  // plain YES / NO is handled; anything else needs a person.
+  // plain YES / NO is handled; a reply with more words ("Yes Friday") is
+  // recorded too but still needs a person to read it.
   let handled = false;
   if (!optWord && (thread.employee_key ?? person?.key)) {
     try {
       const r = await applyReply((thread.employee_key ?? person?.key)!, text);
-      handled = r.kind !== null && r.answer !== "read";
+      handled = r.kind !== null && r.answer !== "read" && !r.more;
     } catch (e: any) {
       console.error("[messages:dialpad] reply matching failed:", e?.message ?? e);
     }

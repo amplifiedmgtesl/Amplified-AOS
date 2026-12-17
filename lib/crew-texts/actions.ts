@@ -14,7 +14,7 @@
 import "server-only";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { phoneKey } from "@/lib/dialpad/events";
-import { classifyReply, dayTextDue, dayTextSendAt, dayWord, randomCode } from "./logic";
+import { dayTextDue, replyAnswer, dayTextSendAt, dayWord, randomCode } from "./logic";
 import {
   ackedSet, arrivalLabel, companyRow, currentPpe, fillFor, jobLink, leadFor, loadJobContext, loadPeople,
   personName, ppeLink, sendOne, shiftsFor, shortLink, templateBody, type CrewPerson, type CrewSend, type JobContext,
@@ -225,8 +225,8 @@ export async function runDayTexts(now = new Date()) {
  * Returns what it did, so the conversation can skip "needs a person" for a
  * plain YES / NO.
  */
-export async function applyReply(employeeKey: string, text: string): Promise<{ kind: "invite" | "day" | null; answer: "yes" | "no" | "read"; jobId: string | null }> {
-  const answer = classifyReply(text);
+export async function applyReply(employeeKey: string, text: string): Promise<{ kind: "invite" | "day" | null; answer: "yes" | "no" | "read"; more: boolean; jobId: string | null }> {
+  const { answer, more } = replyAnswer(text);
   const since = new Date(Date.now() - 7 * 86400000).toISOString();
   const { data } = await supabaseAdmin
     .from("notification_log")
@@ -239,17 +239,17 @@ export async function applyReply(employeeKey: string, text: string): Promise<{ k
     .order("created_at", { ascending: false })
     .limit(1);
   const last = (data ?? [])[0] as any;
-  if (!last?.entity_id) return { kind: null, answer, jobId: null };
+  if (!last?.entity_id) return { kind: null, answer, more, jobId: null };
   const now = new Date().toISOString();
   if (last.entity_type === "job_invite") {
     const { data: inv } = await supabaseAdmin.from("job_invites").select("answer, answer_source, reply_text").eq("id", last.entity_id).single();
-    if (!inv) return { kind: null, answer, jobId: last.job_request_id };
+    if (!inv) return { kind: null, answer, more, jobId: last.job_request_id };
     const keepManual = inv.answer_source === "manual" && inv.answer;
     await supabaseAdmin.from("job_invites").update({
       reply_text: [inv.reply_text, text].filter(Boolean).join("\n").slice(-2000),
       ...(keepManual ? {} : { answer, answer_source: "text", answer_at: now, answer_by: null }),
     }).eq("id", last.entity_id);
-    return { kind: "invite", answer, jobId: last.job_request_id };
+    return { kind: "invite", answer, more, jobId: last.job_request_id };
   }
   if (last.entity_type === "job_day") {
     if (answer !== "read") {
@@ -258,9 +258,9 @@ export async function applyReply(employeeKey: string, text: string): Promise<{ k
         .eq("job_request_day_id", last.entity_id)
         .eq("employee_key", employeeKey);
     }
-    return { kind: "day", answer, jobId: last.job_request_id };
+    return { kind: "day", answer, more, jobId: last.job_request_id };
   }
-  return { kind: null, answer, jobId: last.job_request_id };
+  return { kind: null, answer, more, jobId: last.job_request_id };
 }
 
 export type { CrewPerson };

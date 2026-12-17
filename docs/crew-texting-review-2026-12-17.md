@@ -45,7 +45,7 @@ The test job is **TEST Crew Texting** on dev, Fri 12/18 and Sat 12/19, with you 
 5. **"Text booked crew" is a button, not automatic,** until Connor answers question 3.
 6. **PPE version 1** is the PPE part of today's onboarding text, including the on-time warning. The job page shows the full list, not a summary.
 7. **Book** adds the person as **Confirmed**, using your reading of Confirmed. The position defaults to Stagehand.
-8. **A plain YES or NO is handled for you,** so the conversation isn't flagged "needs a person". It's still marked unread. Anything else, such as "Read it", is flagged.
+8. **Replies are recorded by their first word.** "Yes Friday" records Yes and keeps "Yes Friday" under Their reply. "No problem" and "No worries" count as Yes. Only a bare YES or NO leaves the conversation unflagged; a reply with more words is also flagged "needs a person". Anything that doesn't start with yes or no is flagged and recorded as "Read it".
 9. **A reply counts toward the latest invite or evening-before text** sent to that person in the last 7 days.
 10. **An answer set by hand stays,** even if a text comes in later. The text is added under "Their reply".
 11. **Crew leaders see texts and voicemails only; emails are hidden** (pay emails go by email). Their **💬 Text** opens their own phone's texting app, so those texts come from their own number, not AOS.

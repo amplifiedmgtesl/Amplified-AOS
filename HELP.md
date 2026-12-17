@@ -283,7 +283,7 @@ The job's **Invites & Texts** tab (admins and coordinators) texts crew from the 
 **Invites** asks people if they can work:
 1. Click **Invite people**. **Find people nearby** lists active people with a mobile number within the miles you set of the venue zip; untick anyone you don't want. Add anyone else by name.
 2. Edit the **Invite text** (type the rate in) and click **Send to …**. The count shows the characters, texts and rough cost.
-3. Answers fill in as people reply. A plain YES or NO is sorted for you; anything else, like "yes but only Thursday", is **Read it**. Change an answer by hand any time (it shows "by hand") and type what matters in **Notes**.
+3. Answers fill in as people reply. A reply that starts with YES or NO is sorted for you, and the rest ("Yes, only Thursday") shows under **Their reply**. Anything else is **Read it**. Change an answer by hand any time (it shows "by hand") and type what matters in **Notes**.
 4. **Book** on a Yes or Read it row: pick the position and days, then **Add to crew**. They're added to Assigned Crew as Confirmed.
 5. **Re-send to no replies** sends the invite again only to people who haven't answered.
 
