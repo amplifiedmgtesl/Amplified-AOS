@@ -145,7 +145,21 @@ async function handleCall(e: Record<string, any>) {
   if (!vm) return NextResponse.json({ ignored: `call ${e.state ?? ""}`.trim() });
   if (!vm.callId) return NextResponse.json({ ignored: "voicemail without call id" });
   const providerId = `vm-${vm.callId}`;
-  if (await alreadyLogged(providerId)) return NextResponse.json({ duplicate: true });
+  if (await alreadyLogged(providerId)) {
+    // Dialpad sends the voicemail first and the transcript in a later event.
+    if (!vm.transcript) return NextResponse.json({ duplicate: true });
+    const { text } = redactSensitive(vm.transcript);
+    const { data: rows } = await supabaseAdmin
+      .from("notification_log")
+      .update({ body: text, body_snippet: snippet(text, 280) })
+      .eq("provider", "dialpad")
+      .eq("direction", "inbound")
+      .eq("provider_message_id", providerId)
+      .select("thread_id");
+    const threadId = (rows ?? [])[0]?.thread_id as string | undefined;
+    if (threadId) await supabaseAdmin.from("message_threads").update({ last_snippet: snippet(text) }).eq("id", threadId);
+    return NextResponse.json({ ok: true, transcript: true });
+  }
 
   const person = await employeeForPhone(vm.from);
   const name = person?.name || vm.contactName || formatPhone(vm.from);
