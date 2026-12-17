@@ -433,3 +433,14 @@ export async function loadEmailProblems(emails: (string | null | undefined)[]): 
   }
   return out;
 }
+
+/** A fresh, short-lived audio address for a voicemail (office users only). */
+export async function voicemailAudio(logId: string): Promise<{ url: string | null; error: string | null }> {
+  const token = await accessToken();
+  const res = await fetch(`/api/messages/voicemail?log=${encodeURIComponent(logId)}`, {
+    headers: { Authorization: `Bearer ${token ?? ""}` },
+    cache: "no-store",
+  });
+  const j = await res.json().catch(() => ({}));
+  return res.ok && j.url ? { url: j.url, error: null } : { url: null, error: j.error ?? `Couldn't play it (${res.status}).` };
+}

@@ -111,7 +111,9 @@ export async function POST(req: NextRequest) {
   const auto = isAutoReply(headers, from);
 
   // Mail from our own domain (a loop, or a test from jobs@): log only.
-  const fromUs = domainOf(from) === ourDomain;
+  // Dialpad's own notices (voicemail emails etc.) too: the voicemail itself
+  // already arrives through /api/messages/dialpad.
+  const fromUs = domainOf(from) === ourDomain || /(^|\.)dialpad\.com$/i.test(domainOf(from));
 
   // ── Which conversation ────────────────────────────────────────────────
   let thread = null as Awaited<ReturnType<typeof threadByToken>>;

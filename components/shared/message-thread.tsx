@@ -22,7 +22,7 @@ import {
   type PersonPick,
 } from "@/lib/messages/templates-store";
 import {
-
+  voicemailAudio,
   linkThread,
   loadEmployee,
   loadJob,
@@ -246,9 +246,13 @@ export default function MessageThread({ id }: { id: string }) {
               )}
               {(m.attachments ?? []).filter((a) => a.url).map((a, i) => (
                 <div key={i} style={{ fontSize: 13, marginTop: 6 }}>
-                  <a href={a.url!} target="_blank" rel="noopener noreferrer" title="Opens in Dialpad">
-                    {a.filename === "voicemail" ? "▶ Play voicemail" : a.filename === "picture" ? "🖼 View picture" : `📎 ${a.filename ?? "Open"}`}
-                  </a>
+                  {a.filename === "voicemail" ? (
+                    <VoicemailPlayer logId={m.id} />
+                  ) : (
+                    <a href={a.url!} target="_blank" rel="noopener noreferrer" title="Opens in Dialpad">
+                      {a.filename === "picture" ? "🖼 View picture" : `📎 ${a.filename ?? "Open"}`}
+                    </a>
+                  )}
                 </div>
               ))}
               {(m.attachments ?? []).some((a) => !a.url) && (
@@ -268,7 +272,7 @@ export default function MessageThread({ id }: { id: string }) {
         })}
       </div>
 
-      <div className="card">
+      {thread.channel !== "voice" && <div className="card">
         <div className="action-row" style={{ marginBottom: 8 }}>
           <strong style={{ flex: 1 }}>Reply</strong>
           <select value={templateId} onChange={(e) => applyTemplate(e.target.value)} title="Start from a template">
@@ -304,7 +308,29 @@ export default function MessageThread({ id }: { id: string }) {
             </div>
           </>
         )}
-      </div>
+      </div>}
     </div>
+  );
+}
+
+/** Plays a voicemail inside AOS (no Dialpad login): asks AOS for a fresh audio address. */
+function VoicemailPlayer({ logId }: { logId: string }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  if (src) return <audio controls autoPlay src={src} style={{ width: "100%", maxWidth: 420 }} />;
+  return (
+    <span>
+      <button className="secondary" style={{ fontSize: 13, padding: "2px 10px" }} disabled={busy}
+        onClick={async () => {
+          setBusy(true); setErr(null);
+          const r = await voicemailAudio(logId);
+          setBusy(false);
+          if (r.url) setSrc(r.url); else setErr(r.error);
+        }}>
+        {busy ? "Loading…" : "▶ Play voicemail"}
+      </button>
+      {err && <span style={{ color: "#b91c1c", marginLeft: 8, fontSize: 12 }}>{err}</span>}
+    </span>
   );
 }
