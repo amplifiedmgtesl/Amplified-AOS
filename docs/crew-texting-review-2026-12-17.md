@@ -82,7 +82,7 @@ The test job is **TEST Crew Texting** on dev, Fri 12/18 and Sat 12/19, with you 
        select net.http_get('https://amplified-aos.com/api/crew-texts/timer', headers => jsonb_build_object('Authorization', 'Bearer <CRON_SECRET>'));
      $$);
      ```
-10. **Links on the preview** point to the preview address, which is behind Vercel's login. On prod they point to amplified-aos.com.
+10. **Links in texts:** amplified-aos.com on prod, dev.amplified-aos.com on dev. On this feature preview they point to the preview address, which is behind Vercel's login, so a phone can't open them.
 11. **The `timezone` column** exists on dev but not on prod (it's from a dev-only change). The code works without it, using the job's state instead.
 12. **To go live:**
     - migration 20261217a on prod

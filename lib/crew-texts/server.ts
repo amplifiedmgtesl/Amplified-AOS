@@ -19,9 +19,13 @@ import { clockLabel, clockMinutes, isLeadPosition, jobTimeZone, randomCode } fro
 
 // ── Links ───────────────────────────────────────────────────────────────
 
-/** Where the crew's links point: amplified-aos.com, or this preview's own address. */
+/**
+ * Where the crew's links point: amplified-aos.com on prod, dev.amplified-aos.com
+ * for the dev branch, else a feature preview's own address.
+ */
 export function siteUrl(): string {
   if (process.env.PUBLIC_SITE_URL) return process.env.PUBLIC_SITE_URL.replace(/\/$/, "");
+  if (process.env.VERCEL_ENV === "preview" && process.env.VERCEL_GIT_COMMIT_REF === "dev") return "https://dev.amplified-aos.com";
   if (process.env.VERCEL_ENV === "preview" && process.env.VERCEL_BRANCH_URL) return `https://${process.env.VERCEL_BRANCH_URL}`;
   return "https://amplified-aos.com";
 }
