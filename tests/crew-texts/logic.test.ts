@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  classifyReply, clockLabel, clockMinutes, dayTextSendAt, dayWord, isLeadPosition, jobTimeZone, localToUtc, randomCode,
+  classifyReply, clockLabel, dayTextDue, clockMinutes, dayTextSendAt, dayWord, isLeadPosition, jobTimeZone, localToUtc, randomCode,
 } from "@/lib/crew-texts/logic";
 
 describe("reply sorting", () => {
@@ -77,5 +77,17 @@ describe("texts keep their one line", () => {
   });
   it("tidyGaps", () => {
     expect(tidyGaps("a, , b  c ,d")).toBe("a, b c,d");
+  });
+});
+
+describe("evening-before: when the timer sends", () => {
+  const tz = "America/Chicago";
+  it("sends inside the window, after the send time", () => {
+    expect(dayTextDue("2026-11-19", 7 * 60 + 30, tz, new Date("2026-11-19T01:45:00Z"))).toBe(true); // 7:45 PM
+    expect(dayTextDue("2026-11-19", 7 * 60 + 30, tz, new Date("2026-11-19T01:00:00Z"))).toBe(false); // too soon
+  });
+  it("booked late at night: holds the text instead of sending at 11 PM", () => {
+    expect(dayTextDue("2026-11-19", 6 * 60, tz, new Date("2026-11-19T05:00:00Z"))).toBe(false); // 11 PM
+    expect(dayTextDue("2026-11-19", 9 * 60, tz, new Date("2026-11-19T14:15:00Z"))).toBe(true); // 8:15 AM, arrival 9 AM
   });
 });

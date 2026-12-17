@@ -99,6 +99,18 @@ export function dayTextSendAt(eventDate: string, arrivalMinutes: number, tz: str
   return { sendAt, arriveAt };
 }
 
+/**
+ * Is the evening-before text due now? From its send time until arrival, and
+ * only between 8 AM and 9:59 PM job time: someone booked at 11 PM for a 6 AM
+ * call isn't texted in the night (the office calls them instead).
+ */
+export function dayTextDue(eventDate: string, arrivalMinutes: number, tz: string, now: Date): boolean {
+  const { sendAt, arriveAt } = dayTextSendAt(eventDate, arrivalMinutes, tz);
+  if (now < sendAt || now >= arriveAt) return false;
+  const local = localMinutes(now, tz);
+  return local >= DAY_TEXT_EARLIEST && local < DAY_TEXT_LATEST + 60;
+}
+
 /** "Tomorrow" or "Today" for the text, from where the send falls. */
 export function dayWord(eventDate: string, sendAt: Date, tz: string): string {
   const sendDay = localDate(sendAt, tz);

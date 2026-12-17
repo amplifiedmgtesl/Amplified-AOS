@@ -14,7 +14,7 @@
 import "server-only";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { phoneKey } from "@/lib/dialpad/events";
-import { classifyReply, dayTextSendAt, dayWord, randomCode } from "./logic";
+import { classifyReply, dayTextDue, dayTextSendAt, dayWord, randomCode } from "./logic";
 import {
   ackedSet, arrivalLabel, companyRow, currentPpe, fillFor, jobLink, leadFor, loadJobContext, loadPeople,
   personName, ppeLink, sendOne, shiftsFor, shortLink, templateBody, type CrewPerson, type CrewSend, type JobContext,
@@ -142,8 +142,7 @@ async function dayTextsForJob(ctx: JobContext, o: { now: Date; dayId?: string; f
     if (o.dayId && r.dayId !== o.dayId) return false;
     if (o.force) return true;
     if (r.arrival == null) return false;
-    const { sendAt, arriveAt } = dayTextSendAt(r.eventDate, r.arrival, ctx.tz);
-    return o.now >= sendAt && o.now < arriveAt;
+    return dayTextDue(r.eventDate, r.arrival, ctx.tz, o.now);
   });
   // One text per person per day (two rows for one person on one day: earliest arrival).
   const firstRow = new Map<string, typeof due[number]>();
