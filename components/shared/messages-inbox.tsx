@@ -132,7 +132,7 @@ export default function MessagesInbox() {
         <select value={typeFilter} onChange={(e) => setTypeFilter(e.target.value)} style={{ width: "auto" }} title="Type">
           {TYPE_OPTIONS.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
         </select>
-        <input placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} style={{ flex: 1, minWidth: 180 }} />
+        <input placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} style={{ flex: "1 1 180px" }} />
         <button className="secondary" title="Check for new messages" disabled={loading} onClick={() => setReloads((n) => n + 1)}>↻ Refresh</button>
         <Link href="/messages/new"><button>✉️ New email</button></Link>
       </div>
