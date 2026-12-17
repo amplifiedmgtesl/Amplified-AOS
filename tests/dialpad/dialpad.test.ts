@@ -117,3 +117,12 @@ describe("texts AOS sends", () => {
     expect(smsSegments("").segments).toBe(0);
   });
 });
+
+import { plainSmsText as _plain, smsSegments as _segs } from "@/lib/dialpad/sms";
+describe("plainSmsText", () => {
+  it("swaps look-alikes so the text stays in the cheaper format", () => {
+    const t = _plain("You\u2019re booked 12/18\u201312/19 \u201cok\u201d\u2026");
+    expect(t).toBe("You're booked 12/18-12/19 \"ok\"...");
+    expect(_segs(t).unicode).toBe(false);
+  });
+});

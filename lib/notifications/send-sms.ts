@@ -16,7 +16,7 @@ import { writeLog, type LogRow } from "./log";
 import { leftoverBrackets } from "@/lib/messages/fill";
 import { optedOutNumbers, sendDialpadSms } from "@/lib/dialpad/api";
 import { formatPhone, phoneKey } from "@/lib/dialpad/events";
-import { routeSms } from "@/lib/dialpad/sms";
+import { plainSmsText, routeSms } from "@/lib/dialpad/sms";
 import type { SendEmailResult } from "./send-email";
 
 export interface SendSmsInput {
@@ -35,7 +35,8 @@ export interface SendSmsInput {
   testBulkSkip?: boolean;
 }
 
-export async function sendSms(input: SendSmsInput): Promise<SendEmailResult> {
+export async function sendSms(raw: SendSmsInput): Promise<SendEmailResult> {
+  const input = { ...raw, text: plainSmsText(raw.text) };
   const config = getConfig();
   const route = routeSms({ to: input.to, isProduction: config.isProduction, testNumber: process.env.DIALPAD_TEST_NUMBER });
   const base: LogRow = {

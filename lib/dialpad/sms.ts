@@ -43,6 +43,20 @@ const GSM7 =
   "@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞ ÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà";
 const GSM7_EXT = "^{}\\[~]|€";
 
+/**
+ * Plain characters for look-alikes that would switch a text to the costlier
+ * 70-character format: long dashes, curly quotes, ellipsis, odd spaces.
+ * Emoji are left alone (the counter shows them).
+ */
+export function plainSmsText(text: string): string {
+  return text
+    .replace(/[\u2013\u2014\u2212]/g, "-")
+    .replace(/[\u2018\u2019\u201A\u2032]/g, "'")
+    .replace(/[\u201C\u201D\u201E\u2033]/g, '"')
+    .replace(/\u2026/g, "...")
+    .replace(/[\u00A0\u2009\u202F]/g, " ");
+}
+
 export function smsSegments(text: string): { chars: number; segments: number; unicode: boolean } {
   const chars = [...text];
   const unicode = chars.some((c) => !GSM7.includes(c) && !GSM7_EXT.includes(c));
