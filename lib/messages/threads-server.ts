@@ -36,6 +36,9 @@ export async function createThread(input: {
   jobRequestId?: string | null;
   contactEmail?: string | null;
   contactName?: string | null;
+  /** Text and voicemail conversations: the other party's number. */
+  contactPhone?: string | null;
+  channel?: ThreadRow["channel"];
   status?: ThreadRow["status"];
   createdBy?: string | null;
 }): Promise<ThreadRow> {
@@ -49,6 +52,8 @@ export async function createThread(input: {
       job_request_id: input.jobRequestId ?? null,
       contact_email: input.contactEmail ?? null,
       contact_name: input.contactName ?? null,
+      contact_phone: input.contactPhone ?? null,
+      channel: input.channel ?? "email",
       status: input.status ?? "open",
       unread: false,
       created_by: input.createdBy ?? null,
