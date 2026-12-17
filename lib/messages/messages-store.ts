@@ -47,7 +47,7 @@ export interface LogMessage {
   /** What happened after sending (Resend's report): delivered, bounced, ... */
   delivery: string | null;
   delivery_note: string | null;
-  attachments: { filename: string | null; content_type: string | null; size: number | null }[] | null;
+  attachments: { filename: string | null; content_type: string | null; size: number | null; url?: string | null }[] | null;
   sent_by: string | null;
   created_at: string;
 }

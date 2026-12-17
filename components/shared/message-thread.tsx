@@ -244,9 +244,16 @@ export default function MessageThread({ id }: { id: string }) {
                   {isOpen ? "Hide quoted text" : "Show quoted text"}
                 </button>
               )}
-              {(m.attachments ?? []).length > 0 && (
+              {(m.attachments ?? []).filter((a) => a.url).map((a, i) => (
+                <div key={i} style={{ fontSize: 13, marginTop: 6 }}>
+                  <a href={a.url!} target="_blank" rel="noopener noreferrer" title="Opens in Dialpad">
+                    {a.filename === "voicemail" ? "▶ Play voicemail" : a.filename === "picture" ? "🖼 View picture" : `📎 ${a.filename ?? "Open"}`}
+                  </a>
+                </div>
+              ))}
+              {(m.attachments ?? []).some((a) => !a.url) && (
                 <div className="muted" style={{ fontSize: 12, marginTop: 6 }} title="Attachments are listed only for now; open the email in Resend to get them.">
-                  📎 {(m.attachments ?? []).map((a) => a.filename).filter(Boolean).join(", ")}
+                  📎 {(m.attachments ?? []).filter((a) => !a.url).map((a) => a.filename).filter(Boolean).join(", ")}
                 </div>
               )}
               {inbound && m.error && <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>🔒 {m.error}</div>}
