@@ -19,6 +19,8 @@ function rowToAssignment(r: any): JobRequestAssignment {
     shiftId: r.shift_id ?? undefined,
     linkedToId: r.linked_to_id ?? null,
     reminderSent: !!r.reminder_sent,
+    dayTextAt: r.day_text_at ?? null,
+    coming: r.coming ?? null,
     confirmed: !!r.confirmed,
     notes: r.notes ?? undefined,
     sortOrder: r.sort_order ?? 0,

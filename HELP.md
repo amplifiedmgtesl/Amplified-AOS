@@ -97,6 +97,8 @@ Jobs appear on the calendar when **Show in app calendar** is set to **Yes** on t
 
 **On a profile** you'll also find **Notes**, uploaded **Certificates / ID / Files**, and their **Job History** and **Timesheet History**. If they applied on the website, **Applied on website** shows the date: click it to open their application and résumé in JotForm (you need to be signed in to JotForm). **Texts** is their answer to the text-message question. **Applied with: …** under Phone or Email means their application has a different one; click it to use that instead.
 
+**Calling and texting:** next to **Phone**, **📞 Call** dials the number and **💬 Text** opens a new text to them from the Crew number. On the crew-leader screen, **💬 Text** opens your own phone's texting app instead. Crew leaders also see the person's **Texts and voicemails** (read only); emails, which can carry pay, aren't shown to them.
+
 **Adding many at once:** **⇪ Import from CSV** lets you paste rows copied from a spreadsheet.
 
 ## Jobs list {#jobs-list}
@@ -265,6 +267,29 @@ This tab checks the job automatically and lists anything that needs fixing. See 
 - **In** and **Out** come back as that person's planned times for that line.
 - Only the AOS day tabs are read. Any other tab in the file is left alone, and so is any day whose tab was deleted.
 - Rows that couldn't be loaded come back in a refreshed file, with the reason in the **Status** column.
+
+## Invites & Texts: texting the crew {#crew-texts}
+
+The job's **Invites & Texts** tab (admins and coordinators) texts crew from the Crew number. Replies come back to **Messages** and onto this tab.
+
+**Crew page.** **Make job page link** makes the job's own page, the same link for everyone on the job: event, venue with a map link, days and start times, the **Instructions** box, the lead's name and phone, and the PPE list. Nothing personal and no pay is on it. Type parking, where to meet and anything else for this job in **Instructions** and click **Save instructions**.
+
+**Booked crew** lists everyone on Assigned Crew:
+- **Text booked crew** texts everyone not yet texted: "You're booked" with the job page link. People who haven't acknowledged the current PPE list also get their own PPE link, and people with no Paychex ID get the payroll setup text.
+- **PPE** shows ✓ once they've read the list and tapped "I've read this" on their PPE page.
+- Each day shows the **evening-before** text: **texted**, **✓ coming** (they replied YES) or **✗ not coming**. Assigned Crew shows the same under Reminder Sent.
+- The evening-before text goes by itself 12 hours before each person's arrival, between 8 AM and 9 PM job time. Their arrival is their planned In time, else the day's call time, else its start. **Send now** on a day sends it right away to everyone that day who hasn't had it.
+
+**Invites** asks people if they can work:
+1. Click **Invite people**. **Find people nearby** lists active people with a mobile number within the miles you set of the venue zip; untick anyone you don't want. Add anyone else by name.
+2. Edit the **Invite text** (type the rate in) and click **Send to …**. The count shows the characters, texts and rough cost.
+3. Answers fill in as people reply. A plain YES or NO is sorted for you; anything else, like "yes but only Thursday", is **Read it**. Change an answer by hand any time (it shows "by hand") and type what matters in **Notes**.
+4. **Book** on a Yes or Read it row: pick the position and days, then **Add to crew**. They're added to Assigned Crew as Confirmed.
+5. **Re-send to no replies** sends the invite again only to people who haven't answered.
+
+Clicking a name opens their page, with every text to and from them under **Messages**.
+
+On the dev (preview) system every text goes to the test number instead of the crew.
 
 ## Printing the job paperwork {#printing}
 
@@ -650,6 +675,10 @@ To change someone's role or reset their password, click **Edit** next to them. L
 - **Job Name column**: what goes in Paychex's Job Name (the job's Event Abbr, its full Event Name, or blank)
 - **Pay components**: the Paychex pay code for W-2 and 1099 regular, overtime and double-time hours. **Copy and paste these from Paychex.** They must match exactly, spaces included, or Paychex rejects the line.
 
+### PPE {#ppe}
+
+**Maintenance → PPE** holds the Required Tools & PPE list crew read on the job page and acknowledge on their own PPE page. Edit it and click **Save as version …**. A new version asks everyone to acknowledge it again the next time they're booked or texted the evening before. The header shows how many have acknowledged the current version.
+
 ### Message Templates {#email-templates}
 
 **Maintenance → Message Templates** holds the wording of the emails AOS sends from **jobs@amplified-aos.com**. Admins edit them; nothing has to change in the program to change the wording.
@@ -666,4 +695,6 @@ How fill-ins work:
 - A bracket AOS doesn't know (a typo like **[frist name]**) shows in red and the email can't be sent.
 - **[items]** on a line of its own becomes one line per shift. **Line per shift** sets how each line reads, using **[day]**, **[date]**, **[call time]**, **[start]**, **[end]**, **[position]** and **[hours]**.
 
-**Send test to me** sends the preview to your own email address only. Templates marked ⚙ are used by an automated email: they can be edited but not removed.
+Text templates (**Type: Text**) have no subject and a character counter. A line keeps its place even when a fill-in is empty. The crew texts AOS sends use the text templates marked ⚙: **Availability invite**, **You're booked**, **PPE acknowledgment**, **Payroll setup** and **Evening before**. Their extra fill-ins are **[job link]**, **[ppe link]**, **[arrival]**, **[lead]**, **[lead phone]** and **[city]**; the preview shows examples.
+
+**Send test to me** sends the preview to your own email address only (a text template: to the test number). Templates marked ⚙ are used by an automated email: they can be edited but not removed.

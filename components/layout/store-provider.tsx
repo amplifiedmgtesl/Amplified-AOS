@@ -7,7 +7,9 @@ import { initStore } from "../../lib/store/db";
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
-  const isLoginPage = pathname === "/login";
+  // The login page and the crew's public pages (shared job page, personal
+  // PPE page) need no sign-in and no store.
+  const isLoginPage = pathname === "/login" || /^\/(job|ppe)\/[^/]+\/?$/.test(pathname ?? "");
 
   const [status, setStatus] = useState<"checking" | "ready" | "error" | "unauthenticated">("checking");
   const [error, setError] = useState<string | null>(null);

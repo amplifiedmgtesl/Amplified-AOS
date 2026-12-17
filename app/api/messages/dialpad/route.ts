@@ -30,6 +30,7 @@ import { describeEvent, eventKind, formatPhone, phoneKey, readSms, readVoicemail
 import { employeeForPhone, latestThreadForPhone } from "@/lib/dialpad/server";
 import { redactSensitive, snippet } from "@/lib/messages/threads";
 import { createThread, touchThread } from "@/lib/messages/threads-server";
+import { applyReply } from "@/lib/crew-texts/actions";
 
 export const dynamic = "force-dynamic";
 
@@ -133,12 +134,23 @@ async function handleSms(e: Record<string, any>) {
     console.error("[messages:dialpad] log insert failed:", error.message);
     return NextResponse.json({ error: "Couldn't save the text" }, { status: 500 });
   }
+  // A reply to an invite or an evening-before text: record the answer. A
+  // plain YES / NO is handled; anything else needs a person.
+  let handled = false;
+  if (!optWord && (thread.employee_key ?? person?.key)) {
+    try {
+      const r = await applyReply((thread.employee_key ?? person?.key)!, text);
+      handled = r.kind !== null && r.answer !== "read";
+    } catch (e: any) {
+      console.error("[messages:dialpad] reply matching failed:", e?.message ?? e);
+    }
+  }
   await touchThread(thread.id, {
     direction: "inbound",
     text: text || (sms.mms ? "(picture)" : ""),
-    ...(optWord ? {} : { status: "needs_person" as const, unread: true }),
+    ...(optWord ? {} : handled ? { unread: true } : { status: "needs_person" as const, unread: true }),
   });
-  return NextResponse.json({ ok: true, threadId: thread.id });
+  return NextResponse.json({ ok: true, threadId: thread.id, handled });
 }
 
 async function handleCall(e: Record<string, any>) {

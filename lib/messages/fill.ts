@@ -47,6 +47,7 @@ export const FILL_INS: { group: string; names: string[] }[] = [
   { group: "Pay", names: ["pay date", "total hours"] },
   { group: "Company", names: ["company name", "company phone", "company email", "company website"] },
   { group: "Sender", names: ["sender name"] },
+  { group: "Crew texts", names: ["job link", "ppe link", "arrival", "lead", "lead phone", "city"] },
   { group: "List", names: ["items"] },
 ];
 
@@ -101,6 +102,17 @@ function fillLine(
   return { line: drop ? null : out };
 }
 
+/** "Lead:  , 555" → "Lead: 555": the commas and spaces an empty fill-in leaves. */
+export function tidyGaps(line: string): string {
+  return line
+    .replace(/(,\s*){2,}/g, ", ")
+    .replace(/\s+,/g, ",")
+    .replace(/[ \t]{2,}/g, " ")
+    .replace(/,\s*\./g, ".")
+    .replace(/\s+([.,!?])/g, "$1")
+    .replace(/\s+$/, "");
+}
+
 /** Lines that are only [items] or [items!] (any case, spaces allowed). */
 const ITEMS_LINE = /^\s*\[\s*items\s*(!?)\]\s*$/i;
 
@@ -108,6 +120,7 @@ export function fillTemplate(
   tpl: TemplateText,
   values: FillValues,
   items: FillValues[] = [],
+  opts: { keepLines?: boolean } = {},
 ): FillResult {
   const missing = new Set<string>();
   const unknown = new Set<string>();
@@ -133,8 +146,9 @@ export function fillTemplate(
       }
       continue;
     }
-    const r = fillLine(line, values, true, missing, unknown);
-    if (r.line !== null) outLines.push(r.line.replace(/\s+$/, ""));
+    // A text is usually one line: keep it and tidy the gap an empty fill-in leaves.
+    const r = fillLine(line, values, !opts.keepLines, missing, unknown);
+    if (r.line !== null) outLines.push(opts.keepLines ? tidyGaps(r.line) : r.line.replace(/\s+$/, ""));
   }
 
   // A dropped line can leave two blank lines in a row; keep at most one, and

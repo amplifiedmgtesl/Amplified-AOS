@@ -156,6 +156,9 @@ export default function MessageCompose() {
         const a = (pre.to ?? "").trim().toLowerCase();
         if (EMAIL_RE.test(a)) {
           setRows((cur) => (cur.some((r) => r.rid === a) ? cur : [...cur, { employee_key: null, name: a, first_name: null, preferred_name: null, last_name: null, email: a, phone: null, rid: a, checked: true }]));
+        } else if (phoneKey(a)) {
+          const k = phoneKey(a)!;
+          setRows((cur) => (cur.some((r) => r.rid === k) ? cur : [...cur, { employee_key: null, name: formatPhone(k), first_name: null, preferred_name: null, last_name: null, email: null, phone: k, rid: k, checked: true }]));
         }
       }
     } catch { /* storage unavailable */ }
@@ -295,9 +298,9 @@ export default function MessageCompose() {
         senderName,
         pay: { payDate, totalHours: fromRun ? fromRun.hours : null },
       });
-      return { row: r, result: fillTemplate({ subject, body, itemLine }, values, items) as FillResult };
+      return { row: r, result: fillTemplate({ subject, body, itemLine }, values, items, { keepLines: isText }) as FillResult };
     });
-  }, [sendable, shiftsByKey, runPeople, job, company, senderName, payDate, subject, body, itemLine]);
+  }, [sendable, shiftsByKey, runPeople, job, company, senderName, payDate, subject, body, itemLine, isText]);
   const seg = smsSegments(filled[0]?.result.text ?? body);
 
   const problems = filled.filter((f) => !f.result.ok);

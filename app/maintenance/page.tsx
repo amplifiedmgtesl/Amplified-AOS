@@ -8,8 +8,9 @@ import MasterRateCardEditor from "@/components/shared/master-rate-card-editor";
 import CompanySettingsEditor from "@/components/shared/company-settings-editor";
 import PayrollExportEditor from "@/components/shared/payroll-export-editor";
 import MessageTemplateEditor from "@/components/shared/message-template-editor";
+import PpeEditor from "@/components/shared/ppe-editor";
 
-type Tab = "users" | "positions" | "master_rate_card" | "company_settings" | "payroll_export" | "email_templates";
+type Tab = "users" | "positions" | "master_rate_card" | "company_settings" | "payroll_export" | "email_templates" | "ppe";
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "users",             label: "Users",             icon: "🔐" },
@@ -18,6 +19,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "company_settings",  label: "Company Info",      icon: "🏢" },
   { id: "payroll_export",    label: "Payroll Export",    icon: "💵" },
   { id: "email_templates",   label: "Message Templates", icon: "✉️" },
+  { id: "ppe",               label: "PPE",               icon: "🦺" },
 ];
 
 export default function MaintenancePage() {
@@ -47,6 +49,7 @@ export default function MaintenancePage() {
       {tab === "company_settings"  && <CompanySettingsEditor />}
       {tab === "payroll_export"    && <PayrollExportEditor />}
       {tab === "email_templates"   && <MessageTemplateEditor />}
+      {tab === "ppe"               && <PpeEditor />}
     </AppShell>
   );
 }

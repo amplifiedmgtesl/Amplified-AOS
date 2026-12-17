@@ -14,6 +14,7 @@ import { JobRequestAttachmentsSection } from "./job-request-attachments-section"
 import { JobRequestDaysSection } from "./job-request-days-section";
 import { JobRequestCrewSection } from "./job-request-crew-section";
 import { JobRequestShiftsSection } from "./job-request-shifts-section";
+import { JobCrewTextsSection } from "./job-crew-texts-section";
 import { JobHealthSection, useJobHealthCount } from "./job-health-section";
 import { loadJobRequestDays } from "@/lib/storage/job-request-days";
 import { useUserRole } from "@/lib/auth/use-user-role";
@@ -35,7 +36,7 @@ const BLANK: JobRequest = {
   jobNo: undefined, eventAbbr: undefined,
 };
 
-type SectionTab = "daily" | "crew" | "shifts" | "attachments" | "health";
+type SectionTab = "daily" | "crew" | "texts" | "shifts" | "attachments" | "health";
 
 /**
  * Standalone job detail — the full-page record view reached from the jobs
@@ -79,7 +80,7 @@ export default function JobDetail({
       }
       setForm({ ...BLANK, clientId });
       if (clientId) setPendingClientName(clientId);
-      if (wantTab === "daily" || wantTab === "crew" || wantTab === "shifts" || wantTab === "attachments" || wantTab === "health") {
+      if (wantTab === "daily" || wantTab === "crew" || wantTab === "texts" || wantTab === "shifts" || wantTab === "attachments" || wantTab === "health") {
         setSectionTab(wantTab);
       }
       setNotFound(false);
@@ -96,7 +97,7 @@ export default function JobDetail({
       if (target.status !== "cancelled") setActiveJob(target.id);
       if (typeof window !== "undefined") {
         const wantTab = new URLSearchParams(window.location.search).get("tab");
-        if (wantTab === "daily" || wantTab === "crew" || wantTab === "shifts" || wantTab === "attachments" || wantTab === "health") {
+        if (wantTab === "daily" || wantTab === "crew" || wantTab === "texts" || wantTab === "shifts" || wantTab === "attachments" || wantTab === "health") {
           setSectionTab(wantTab);
         }
       }
@@ -188,6 +189,8 @@ export default function JobDetail({
   // Payroll gets a read-only view: every field disabled, no save/delete/quote
   // actions. Print buttons stay — that's the point of letting them in.
   const isPayroll = role === "payroll";
+  // Invites & Texts: the office roles that text crew.
+  const canText = role === "admin" || role === "coordinator";
   // Coordinators can create/edit jobs but never touch quotes (the /quotes
   // routes are also blocked in AppShell — this just hides the doorways).
   const isCoordinator = role === "coordinator";
@@ -939,6 +942,7 @@ export default function JobDetail({
             {([
               { id: "daily" as const,       label: "Daily Requirements" },
               { id: "crew" as const,        label: "Assigned Crew" },
+              ...(canText ? [{ id: "texts" as const, label: "Invites & Texts" }] : []),
               { id: "shifts" as const,      label: "Shifts" },
               { id: "attachments" as const, label: "Attachments" },
               { id: "health" as const,      label: "Health Check" },
@@ -1009,6 +1013,14 @@ export default function JobDetail({
               ? <JobRequestCrewSection jobRequestId={editingId} disabled={isCrewLocked} hideHeader onChanged={() => setCrewHealthKey((k) => k + 1)} />
               : <div className="muted" style={{ fontSize: 13, padding: "8px 0" }}>
                   Save the job first to start assigning crew.
+                </div>
+          )}
+
+          {sectionTab === "texts" && canText && (
+            editingId
+              ? <JobCrewTextsSection jobRequestId={editingId} venueZip={form.venueZip} />
+              : <div className="muted" style={{ fontSize: 13, padding: "8px 0" }}>
+                  Save the job first to invite and text crew.
                 </div>
           )}
 

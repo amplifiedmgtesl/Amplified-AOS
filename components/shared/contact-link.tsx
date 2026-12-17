@@ -5,6 +5,8 @@
  * - Phone: a tel: link. On a phone it dials; on a computer it opens the
  *   calling app (Dialpad, when it's set as the computer's calling app).
  * - Email: opens New email with the address filled in.
+ * - Text: office users get New text in AOS (from the Crew number); crew
+ *   leaders, who don't use Messages, get their own phone's texting app.
  */
 
 import { useRouter } from "next/navigation";
@@ -55,5 +57,34 @@ export function ContactLink({ value }: { value: string | null | undefined }) {
         </span>
       ))}
     </>
+  );
+}
+
+/**
+ * "💬 Text": New text in AOS for this person (office), or the phone's own
+ * texting app (crew leaders: smsApp).
+ */
+export function TextLink({ phone, employeeKey, smsApp, children }: { phone: string | null | undefined; employeeKey?: string | null; smsApp?: boolean; children?: React.ReactNode }) {
+  const router = useRouter();
+  const p = (phone ?? "").trim();
+  const digits = p.replace(/\D/g, "").slice(-10);
+  if (digits.length !== 10) return null;
+  if (smsApp) {
+    return <a href={`sms:+1${digits}`} title={`Text ${p} from your phone`} onClick={(e) => e.stopPropagation()}>{children ?? "💬 Text"}</a>;
+  }
+  return (
+    <a
+      href="/messages/new?mode=text"
+      title={`Text ${p} from the Crew number`}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (employeeKey) { router.push(`/messages/new?mode=text&employee=${encodeURIComponent(employeeKey)}`); return; }
+        try { sessionStorage.setItem("aos.compose.prefill", JSON.stringify({ to: digits })); } catch { /* opens empty */ }
+        router.push("/messages/new?mode=text");
+      }}
+    >
+      {children ?? "💬 Text"}
+    </a>
   );
 }

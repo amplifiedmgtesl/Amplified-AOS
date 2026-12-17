@@ -129,7 +129,9 @@ export default function MessageTemplateEditor() {
   const preview = useMemo(() => {
     if (!draft) return null;
     const { values, items } = buildValues({ person, job, shifts, company, senderName, pay: { payDate } });
-    return fillTemplate({ subject: draft.subject, body: draft.body, itemLine: draft.itemLine }, values, items);
+    // Crew-text fill-ins only exist when AOS sends: show examples here.
+    const sample = { "job link": "amplified-aos.com/job/K7QM2X", "ppe link": "amplified-aos.com/ppe/K7QM2XP4RT", arrival: "7:30 AM", lead: "Pat Lee", "lead phone": "(614) 555-0100", city: String((job as any)?.city || "Columbus"), day: "Tomorrow" };
+    return fillTemplate({ subject: draft.subject, body: draft.body, itemLine: draft.itemLine }, { ...sample, ...values }, items, { keepLines: draft.channel === "sms" });
   }, [draft, person, job, shifts, company, senderName, payDate]);
 
   function patch(p: Partial<MessageTemplate>) {

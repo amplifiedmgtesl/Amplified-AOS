@@ -127,7 +127,7 @@ export default function MessageThread({ id }: { id: string }) {
       senderName,
     });
     const tpl = templates.find((t) => t.id === templateId);
-    return fillTemplate({ subject: replySubject(thread?.subject), body: reply, itemLine: tpl?.itemLine ?? "" }, values, items);
+    return fillTemplate({ subject: replySubject(thread?.subject), body: reply, itemLine: tpl?.itemLine ?? "" }, values, items, { keepLines: thread?.channel === "sms" });
   }, [reply, person, job, shifts, company, senderName, thread, templates, templateId]);
 
   function applyTemplate(tid: string) {

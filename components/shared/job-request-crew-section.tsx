@@ -1028,6 +1028,9 @@ export function JobRequestCrewSection({
                                 <td rowSpan={2} className="check-cell">
                                   <input type="checkbox" aria-label={`Reminder sent, ${name}`} disabled={disabled}
                                     checked={!!main.reminderSent} onChange={(e) => void setShared(p, { reminderSent: e.target.checked })} />
+                                  {main.coming === "yes" && <div style={{ color: "#166534", fontSize: 11, fontWeight: 600 }} title="Replied YES to the evening-before text">✓ coming</div>}
+                                  {main.coming === "no" && <div style={{ color: "#b91c1c", fontSize: 11, fontWeight: 600 }} title="Replied NO to the evening-before text">✗ not coming</div>}
+                                  {!main.coming && main.dayTextAt && <div className="muted" style={{ fontSize: 11 }} title="Evening-before text sent, no reply yet">texted</div>}
                                 </td>
                                 <td rowSpan={2}>
                                   {/* #4 (dev test 12/13): a box as tall as both lines, so a

@@ -28,6 +28,9 @@ export interface SendSmsInput {
   jobRequestId?: string | null;
   sentBy?: string | null;
   threadId?: string | null;
+  /** What the text is about, for matching the reply (e.g. job_invite / inv-…, job_day / jrd-…). */
+  entityType?: string | null;
+  entityId?: string | null;
   /** Test system only: one of many in a send; only the first is delivered. */
   testBulkSkip?: boolean;
 }
@@ -38,8 +41,8 @@ export async function sendSms(input: SendSmsInput): Promise<SendEmailResult> {
   const base: LogRow = {
     event_type: input.eventType,
     channel: "sms",
-    entity_type: null,
-    entity_id: null,
+    entity_type: input.entityType ?? null,
+    entity_id: input.entityId ?? null,
     to_address: formatPhone(input.to),
     cc: null,
     subject: null,

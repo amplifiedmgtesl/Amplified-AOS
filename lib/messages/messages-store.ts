@@ -453,6 +453,8 @@ export interface PersonMessage {
   direction: "inbound" | "outbound";
   subject: string | null;
   body_snippet: string | null;
+  /** Full text (crew-leader view only). */
+  body?: string | null;
   thread_id: string | null;
   created_at: string;
 }

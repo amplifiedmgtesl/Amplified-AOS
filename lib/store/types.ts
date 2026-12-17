@@ -589,6 +589,9 @@ export type JobRequestAssignment = {
   linkedToId?: string | null;
   /** The coordinator sent this person a reminder (spreadsheet column). */
   reminderSent?: boolean;
+  /** Evening-before text: when it went, and their reply ("yes" = coming, "no"). Read-only here; set by AOS. */
+  dayTextAt?: string | null;
+  coming?: string | null;
   confirmed: boolean;
   notes?: string;
   sortOrder: number;
