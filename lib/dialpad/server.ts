@@ -33,21 +33,23 @@ export async function employeeForPhone(phone: string | null | undefined): Promis
   return { key: keys[0] as string, name };
 }
 
+/** After this many days with no texts, the next text starts a new conversation. */
+export const TEXT_CONVERSATION_DAYS = 7;
+
 /**
- * The conversation a text or voicemail from this number belongs in: the most
- * recent one with that number on the same channel. Null when there's none.
+ * The text conversation a text with this number belongs in: the most recent
+ * one, if it had a message in the last 7 days. Null → start a new one.
  */
-export async function latestThreadForPhone(
-  phone: string | null | undefined,
-  channel: "sms" | "voice",
-): Promise<ThreadRow | null> {
+export async function latestThreadForPhone(phone: string | null | undefined): Promise<ThreadRow | null> {
   const k = phoneKey(phone);
   if (!k) return null;
+  const since = new Date(Date.now() - TEXT_CONVERSATION_DAYS * 86400000).toISOString();
   const { data } = await supabaseAdmin
     .from("message_threads")
     .select("*")
-    .eq("channel", channel)
+    .eq("channel", "sms")
     .eq("contact_phone", k)
+    .gte("last_message_at", since)
     .order("last_message_at", { ascending: false })
     .limit(1);
   return ((data ?? [])[0] as ThreadRow) ?? null;

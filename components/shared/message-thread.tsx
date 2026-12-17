@@ -8,6 +8,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { ContactLink, EmailLink, PhoneLink } from "@/components/shared/contact-link";
+import { formatPhone } from "@/lib/dialpad/events";
 import { fillTemplate } from "@/lib/messages/fill";
 import { buildValues, type CompanyRow, type ShiftRow } from "@/lib/messages/values";
 import { newPartOfReply, replySubject } from "@/lib/messages/threads";
@@ -157,6 +159,11 @@ export default function MessageThread({ id }: { id: string }) {
   if (!thread) return <div className="muted">Loading…</div>;
 
   const who = person?.name || thread.contact_name || thread.contact_email || "Unknown sender";
+  // Newest first. A text conversation shows its last 7 days; the rest is on the person's page.
+  const newest = messages.length ? new Date(messages[messages.length - 1].created_at).getTime() : 0;
+  const shown = [...messages]
+    .filter((m) => thread.channel !== "sms" || newest - new Date(m.created_at).getTime() <= 7 * 86400000)
+    .reverse();
   const canReply = !!thread.contact_email && filled.ok && reply.trim() !== "" && !sending;
 
   return (
@@ -176,7 +183,8 @@ export default function MessageThread({ id }: { id: string }) {
           <span>
             <span className="muted">With </span>
             {person?.employee_key ? <Link href={`/employee-directory/${encodeURIComponent(person.employee_key)}`}>{who}</Link> : who}
-            {thread.contact_email && <span className="muted"> · {thread.contact_email}</span>}
+            {thread.contact_email && <span className="muted"> · <EmailLink email={thread.contact_email} /></span>}
+            {thread.contact_phone && <span className="muted"> · <PhoneLink phone={formatPhone(thread.contact_phone)} /></span>}
           </span>
           {job && (
             <span>
@@ -216,8 +224,14 @@ export default function MessageThread({ id }: { id: string }) {
       </div>
 
       <div className="card">
-        {messages.length === 0 && <div className="muted">No messages yet.</div>}
-        {messages.map((m) => {
+        {thread.channel === "sms" && (
+          <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+            Last 7 days
+            {thread.employee_key && <> · <Link href={`/employee-directory/${encodeURIComponent(thread.employee_key)}#messages`}>Full history</Link></>}
+          </div>
+        )}
+        {shown.length === 0 && <div className="muted">No messages yet.</div>}
+        {shown.map((m) => {
           const inbound = m.direction === "inbound";
           const full = m.body ?? m.body_snippet ?? "";
           const part = inbound ? newPartOfReply(full) : full;
@@ -235,7 +249,7 @@ export default function MessageThread({ id }: { id: string }) {
                 <span className="muted">{stamp(m.created_at)}</span>
               </div>
               <div className="muted" style={{ fontSize: 12, marginTop: -4, marginBottom: 6 }}>
-                {inbound ? `From ${m.from_address ?? "unknown address"}` : `To ${m.to_address ?? "no address"}`}
+                {inbound ? <>From {m.from_address ? <ContactLink value={m.from_address} /> : "unknown address"}</> : <>To {m.to_address ? <ContactLink value={m.to_address} /> : "no address"}</>}
               </div>
               {m.subject && <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6 }}>{m.subject}</div>}
               <div style={{ whiteSpace: "pre-wrap", fontSize: 14 }}>{isOpen ? full : part}</div>

@@ -1,6 +1,7 @@
 
 "use client";
 
+import { EmailLink, PhoneLink } from "@/components/shared/contact-link";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -221,8 +222,8 @@ export default function EmployeeDirectory({
                   </td>
                   <td>{e.firstName}</td>
                   <td>{e.lastName}</td>
-                  <td>{e.phone}</td>
-                  <td>{e.email}</td>
+                  <td><PhoneLink phone={e.phone} /></td>
+                  <td><EmailLink email={e.email} /></td>
                   <td>{e.city}</td>
                   <td>{e.stateCode || e.state}</td>
                   <td>{e.status}</td>

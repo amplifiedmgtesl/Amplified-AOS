@@ -22,6 +22,8 @@ import {
 } from "@/lib/storage/employee-documents";
 import { US_STATES } from "@/lib/constants";
 import { problemLabel } from "@/lib/messages/delivery";
+import EmployeeMessages from "@/components/shared/employee-messages";
+import { PhoneLink } from "@/components/shared/contact-link";
 import { loadEmailProblems, type EmailProblem } from "@/lib/messages/messages-store";
 import type { EmployeeRecord } from "@/lib/store/types";
 import { useRouter } from "next/navigation";
@@ -238,7 +240,7 @@ export default function EmployeeProfile({
             <div><small>Full Name</small><input value={activeEmployee.fullName} onChange={(e)=>updateActiveField("fullName", e.target.value)} /></div>
             <div><small>First Name</small><input value={activeEmployee.firstName} onChange={(e)=>updateActiveField("firstName", e.target.value)} /></div>
             <div><small>Last Name</small><input value={activeEmployee.lastName} onChange={(e)=>updateActiveField("lastName", e.target.value)} /></div>
-            <div><small>Phone</small><input value={activeEmployee.phone || ""} onChange={(e)=>updateActiveField("phone", e.target.value)} />
+            <div><small>Phone{activeEmployee.phone ? <> · <PhoneLink phone={activeEmployee.phone}>📞 Call</PhoneLink></> : null}</small><input value={activeEmployee.phone || ""} onChange={(e)=>updateActiveField("phone", e.target.value)} />
               {appliedDiff.phone && (
                 <button type="button" title="From their website application. Click to use it instead."
                   style={APPLIED_NOTE} onClick={() => updateActiveField("phone", appliedDiff.phone!)}>
@@ -397,6 +399,9 @@ export default function EmployeeProfile({
             )}
           </div>
         </div>
+
+        {/* ── Messages: every email, text and voicemail, newest first ── */}
+        {!basePath.startsWith("/lead") && activeEmployee.employeeKey && <EmployeeMessages employeeKey={activeEmployee.employeeKey} />}
 
         {/* ── Job History summary ── */}
         {(() => {

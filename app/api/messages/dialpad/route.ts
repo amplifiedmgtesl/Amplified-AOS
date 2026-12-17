@@ -11,8 +11,9 @@
  *    handles them itself.
  * 3. Delivery update for a text AOS sent → mark that message delivered or
  *    failed, with the reason.
- * 4. Voicemail → same as an incoming text, on a voice conversation, with
- *    the recording link and transcript.
+ * 4. Voicemail → its own item (one per voicemail), with the recording
+ *    link; the transcript is filled in when Dialpad sends it.
+ * Texts with a number go in one conversation until 7 days pass with none.
  * Anything else is acknowledged and ignored.
  *
  * Texts between Dialpad users (internal) are ignored unless
@@ -93,7 +94,7 @@ async function handleSms(e: Record<string, any>) {
   const person = await employeeForPhone(sms.contactPhone);
   const name = person?.name || sms.contactName || formatPhone(sms.contactPhone);
 
-  let thread = await latestThreadForPhone(sms.contactPhone, "sms");
+  let thread = await latestThreadForPhone(sms.contactPhone);
   if (!thread) {
     thread = await createThread({
       subject: `Texts with ${name}`,
@@ -163,9 +164,8 @@ async function handleCall(e: Record<string, any>) {
 
   const person = await employeeForPhone(vm.from);
   const name = person?.name || vm.contactName || formatPhone(vm.from);
-  let thread = await latestThreadForPhone(vm.from, "voice");
-  if (!thread) {
-    thread = await createThread({
+  // Each voicemail is its own item in Messages.
+  const thread = await createThread({
       subject: `Voicemail from ${name}`,
       channel: "voice",
       employeeKey: person?.key ?? null,
@@ -173,7 +173,6 @@ async function handleCall(e: Record<string, any>) {
       contactName: person?.name || vm.contactName || null,
       status: "needs_person",
     });
-  }
   const { text } = redactSensitive(vm.transcript);
   const body = text || "(voicemail, no transcript yet)";
   const { error } = await supabaseAdmin.from("notification_log").insert({

@@ -444,3 +444,27 @@ export async function voicemailAudio(logId: string): Promise<{ url: string | nul
   const j = await res.json().catch(() => ({}));
   return res.ok && j.url ? { url: j.url, error: null } : { url: null, error: j.error ?? `Couldn't play it (${res.status}).` };
 }
+
+export interface PersonMessage {
+  id: string;
+  channel: "email" | "sms" | "voice";
+  direction: "inbound" | "outbound";
+  subject: string | null;
+  body_snippet: string | null;
+  thread_id: string | null;
+  created_at: string;
+}
+
+/** Every email, text and voicemail with one person, newest first (their page's history). */
+export async function loadPersonMessages(employeeKey: string, limit = 500): Promise<PersonMessage[]> {
+  const { data: threads } = await supabase.from("message_threads").select("id").eq("employee_key", employeeKey).limit(1000);
+  const ids = (threads ?? []).map((t: any) => t.id as string);
+  let q = supabase
+    .from("notification_log")
+    .select("id, channel, direction, subject, body_snippet, thread_id, created_at")
+    .order("created_at", { ascending: false })
+    .limit(limit);
+  q = ids.length ? q.or(`employee_key.eq.${employeeKey},thread_id.in.(${ids.join(",")})`) : q.eq("employee_key", employeeKey);
+  const { data } = await q;
+  return (data ?? []) as PersonMessage[];
+}

@@ -5,6 +5,8 @@
  * "Needs a person" = mail that came in and nobody has answered yet.
  */
 
+import { ContactLink } from "@/components/shared/contact-link";
+import { formatPhone } from "@/lib/dialpad/events";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -162,7 +164,7 @@ export default function MessagesInbox() {
                 </td>
                 <td>
                   {people.get(t.employee_key ?? "") || t.contact_name || t.contact_email || t.contact_phone || "—"}
-                  {!t.employee_key && (t.contact_email || t.contact_phone) && <div className="muted" style={{ fontSize: 12, fontWeight: 400 }}>{t.contact_email || t.contact_phone}</div>}
+                  {!t.employee_key && (t.contact_email || t.contact_phone) && <div className="muted" style={{ fontSize: 12, fontWeight: 400 }}><ContactLink value={t.contact_email || (t.contact_phone ? formatPhone(t.contact_phone) : "")} /></div>}
                 </td>
                 <td>
                   {t.subject || "(no subject)"}

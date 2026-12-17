@@ -517,7 +517,7 @@ Unread conversations show in **bold**; opening one marks it read. Two dropdowns 
 
 The list stays on the tab and dropdowns you last used, also when you come back from a conversation. **↻ Refresh** checks for new messages.
 
-Open a conversation to read it and reply. Each message shows the address it went to or came from. **Send reply** sends from jobs@amplified-aos.com in the same thread and marks it done. You can start from a template; any fill-in that can't be filled shows in red and stops the send. Quoted earlier emails are hidden: **Show quoted text** shows them.
+Open a conversation to read it and reply. The newest message is at the top. Each message shows the address or number it went to or came from; click an email address to start a New email to it, or a phone number to call it. **Send reply** sends from jobs@amplified-aos.com in the same thread and marks it done. You can start from a template; any fill-in that can't be filled shows in red and stops the send. Quoted earlier emails are hidden: **Show quoted text** shows them.
 
 When an email comes from an address AOS doesn't know, use **Link person / job** to attach it to the right person and job.
 
@@ -525,7 +525,12 @@ AOS hides Social Security numbers and bank or card numbers in emails it receives
 
 **Did it arrive?** Each email AOS sends shows **✓ Delivered** once their mail server takes it. If it doesn't arrive, the email says **Didn't arrive** and why (mailbox doesn't exist, mailbox full, marked as spam, blocked after earlier bounces), and the conversation goes back to **Needs a person** so someone can fix the address or call them. An address that bounced, reported spam or is blocked is marked in red on the person's profile under Email and in the To list of New email, where it starts unticked. Fixing the email address clears it; so does a later email to it that arrives. Gmail doesn't report spam marks, so those can't show.
 
-✉️ in the list marks an email. Texts (💬) and voicemail (📞) will show in the same list once the phone service is connected.
+✉️ in the list marks an email, 💬 a text, 📞 a voicemail.
+
+- **Texts** with a person stay in one conversation; after 7 days with no texts, the next one starts a new conversation. A text conversation shows its last 7 days; **Full history** opens the person's page.
+- **Each voicemail** is its own item, with the transcript and **▶ Play voicemail** (no Dialpad login needed). Voicemails have no Reply; call them back by clicking the number.
+
+Every email, text and voicemail with a person is listed, newest first, under **Messages** on their employee page.
 
 ### New email {#new-email}
 

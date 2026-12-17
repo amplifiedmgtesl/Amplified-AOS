@@ -1,0 +1,59 @@
+"use client";
+
+/**
+ * Clickable phone numbers and email addresses.
+ * - Phone: a tel: link. On a phone it dials; on a computer it opens the
+ *   calling app (Dialpad, when it's set as the computer's calling app).
+ * - Email: opens New email with the address filled in.
+ */
+
+import { useRouter } from "next/navigation";
+
+export function PhoneLink({ phone, children }: { phone: string | null | undefined; children?: React.ReactNode }) {
+  const p = (phone ?? "").trim();
+  if (!p) return <>{children ?? null}</>;
+  const digits = p.replace(/[^\d+]/g, "");
+  const tel = digits.startsWith("+") ? digits : digits.length === 10 ? `+1${digits}` : digits;
+  return (
+    <a href={`tel:${tel}`} title={`Call ${p}`} onClick={(e) => e.stopPropagation()}>
+      {children ?? p}
+    </a>
+  );
+}
+
+export function EmailLink({ email, children }: { email: string | null | undefined; children?: React.ReactNode }) {
+  const router = useRouter();
+  const a = (email ?? "").trim();
+  if (!a) return <>{children ?? null}</>;
+  return (
+    <a
+      href="/messages/new"
+      title={`Email ${a} from jobs@amplified-aos.com`}
+      onClick={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        try {
+          sessionStorage.setItem("aos.compose.prefill", JSON.stringify({ to: a }));
+        } catch { /* storage unavailable: New email opens empty */ }
+        router.push("/messages/new");
+      }}
+    >
+      {children ?? a}
+    </a>
+  );
+}
+
+/** A phone number or an email address (or a comma list of them), each clickable. */
+export function ContactLink({ value }: { value: string | null | undefined }) {
+  const parts = (value ?? "").split(/,\s*/).map((v) => v.trim()).filter(Boolean);
+  return (
+    <>
+      {parts.map((v, i) => (
+        <span key={i}>
+          {i > 0 && ", "}
+          {v.includes("@") ? <EmailLink email={v} /> : <PhoneLink phone={v} />}
+        </span>
+      ))}
+    </>
+  );
+}
