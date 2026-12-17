@@ -26,6 +26,41 @@ Branch `feature/aos-texting`, pushed, not merged to dev. The test job is on the 
   - The text arrived on the main line.
 - A YES reply, sent as a signed Dialpad event, marked the person "coming" for that day only.
 
+**Tested signed in (as John, 12/17):**
+- Text booked crew
+- Invite people: Find nearby (406 people within 100 miles), add by name, send
+- An answer set by hand, and Book (Saturday), which shows on Assigned Crew
+- Maintenance → PPE: saving version 2 asks everyone again
+- The person's history, the Text link to New text, and the five text templates
+
+**Not tested:** the crew-leader view. The only crew-leader login on dev is Ryan's.
+
+The test job is on the preview (dev database), at
+`/job-requests/jr-texttest-1217?tab=texts` on the branch preview address, with the usual bypass code. On the preview every text goes to the main line, (740) 267-5936.
+
+## What's built
+1. Send texts from AOS: Reply in a text conversation, New text, Text templates.
+2. The Crew department as the sender. Until 220 is ported in, it sends from the main line.
+3. The shared job page `/job/<code>`, and an **Instructions** box on the job.
+4. **Maintenance → PPE** (with versions) and each person's PPE page `/ppe/<code>`, which records the acknowledgment.
+5. The job's **Invites & Texts** tab:
+   - crew page link and Instructions
+   - **Text booked crew**: You're booked, plus PPE and payroll setup only for people who need them
+   - the evening-before status for each day, with **Send now**
+   - **Invites**: nearby list, send, answers, notes, Book, and re-send to people who haven't replied
+6. The evening-before text goes automatically, and YES / NO replies are recorded:
+   - Assigned Crew shows "✓ coming" or "✗ not coming".
+   - Invite rows get their answer.
+7. Crew-leader screen: the person's texts and voicemails, read only, and **💬 Text** on phone numbers.
+
+## Tested on the preview (by me)
+- The job page and PPE page open in a browser with no login.
+- The PPE acknowledgment saves, and a bad link is refused.
+- The timer sends the evening-before text when it's due:
+  - The wording came out right, including "Lead: you" for the lead.
+  - The text arrived on the main line.
+- A YES reply, sent as a signed Dialpad event, marked the person "coming" for that day only.
+
 **Not tested by me:** the signed-in screens, because they need your login. That covers:
 - the Invites & Texts tab buttons
 - Maintenance → PPE
