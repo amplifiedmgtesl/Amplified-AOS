@@ -231,6 +231,8 @@ export interface SendResultRow {
 
 export async function sendEmails(payload: {
   messages: OutgoingEmail[];
+  /** "sms" sends texts (no subject; `to` is a phone number). */
+  channel?: "email" | "sms";
   templateId?: string | null;
   threadId?: string | null;
 }): Promise<{ results: SendResultRow[]; error: string | null }> {

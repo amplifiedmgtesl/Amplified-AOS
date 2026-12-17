@@ -6,6 +6,8 @@
  * Fill-in rules: lib/messages/fill.ts. Plan: aos-email/PLAN.md §3c.
  */
 
+import { formatPhone } from "@/lib/dialpad/events";
+import { smsSegments } from "@/lib/dialpad/sms";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { FILL_INS, ITEM_FILL_INS, fillTemplate } from "@/lib/messages/fill";
 import { buildValues, type CompanyRow, type ShiftRow } from "@/lib/messages/values";
@@ -54,7 +56,7 @@ function nextFriday(): string {
 
 function same(a: MessageTemplate | null, b: MessageTemplate | null) {
   if (!a || !b) return a === b;
-  return a.name === b.name && a.description === b.description && a.subject === b.subject && a.body === b.body && a.itemLine === b.itemLine;
+  return a.channel === b.channel && a.name === b.name && a.description === b.description && a.subject === b.subject && a.body === b.body && a.itemLine === b.itemLine;
 }
 
 export default function MessageTemplateEditor() {
@@ -208,6 +210,7 @@ export default function MessageTemplateEditor() {
           templateId: isNew ? null : draft.id,
           subject: preview.subject,
           text: preview.text,
+          channel: draft.channel,
           employeeKey: person?.employee_key ?? null,
           jobRequestId: jobId || null,
         }),
@@ -215,7 +218,7 @@ export default function MessageTemplateEditor() {
       const r = await res.json();
       if (!res.ok) setSendResult({ ok: false, text: r.error ?? "Test email failed." });
       else if (r.status === "sent") setSendResult({ ok: true, text: `Test sent to ${r.to}.` });
-      else if (r.status === "queued") setSendResult({ ok: false, text: "Not sent: email sending is switched off on this system. It's in the log." });
+      else if (r.status === "queued") setSendResult({ ok: false, text: "Not sent: sending is switched off on this system. It's in the log." });
       else setSendResult({ ok: false, text: r.error ?? `Not sent (${r.skipReason ?? r.status}).` });
     } catch (e: any) {
       setSendResult({ ok: false, text: String(e?.message ?? e) });
@@ -245,7 +248,7 @@ export default function MessageTemplateEditor() {
           >
             {isNew && <option value={draft!.id}>(new template)</option>}
             {templates.map((t) => (
-              <option key={t.id} value={t.id}>{t.name}{t.key ? " ⚙" : ""}</option>
+              <option key={t.id} value={t.id}>{t.channel === "sms" ? "💬 " : "✉️ "}{t.name}{t.key ? " ⚙" : ""}</option>
             ))}
           </select>
           <button className="secondary" onClick={startNew} disabled={busy}>+ New template</button>
@@ -284,13 +287,21 @@ export default function MessageTemplateEditor() {
                 <div className="muted">Name</div>
                 <input type="text" value={draft.name} onChange={(e) => patch({ name: e.target.value })} />
               </label>
-              <label title="When this email is used. Shown as a tooltip.">
+              <label title="When this template is used. Shown as a tooltip.">
                 <div className="muted">When it's used</div>
                 <input type="text" value={draft.description} onChange={(e) => patch({ description: e.target.value })} />
               </label>
             </div>
 
-            <label style={{ display: "block", marginTop: 10 }}>
+            <label style={{ display: "block", marginTop: 10, maxWidth: 200 }} title="Email has a subject; a text is the message only">
+              <div className="muted">Type</div>
+              <select value={draft.channel} onChange={(e) => patch({ channel: e.target.value as MessageTemplate["channel"] })} disabled={!!draft.key}>
+                <option value="email">✉️ Email</option>
+                <option value="sms">💬 Text</option>
+              </select>
+            </label>
+
+            {draft.channel !== "sms" && <label style={{ display: "block", marginTop: 10 }}>
               <div className="muted">Subject</div>
               <input
                 ref={refs.subject}
@@ -299,13 +310,13 @@ export default function MessageTemplateEditor() {
                 onFocus={() => setLastField("subject")}
                 onChange={(e) => patch({ subject: e.target.value })}
               />
-            </label>
+            </label>}
 
             <label style={{ display: "block", marginTop: 10 }}>
               <div className="muted">Message</div>
               <textarea
                 ref={refs.body}
-                rows={14}
+                rows={draft.channel === "sms" ? 5 : 14}
                 value={draft.body}
                 onFocus={() => setLastField("body")}
                 onChange={(e) => patch({ body: e.target.value })}
@@ -400,9 +411,13 @@ export default function MessageTemplateEditor() {
 
             {preview && (
               <div style={{ border: "1px solid var(--line)", borderRadius: 12, background: "#fff", padding: 14 }}>
-                <div className="muted" style={{ fontSize: 12 }}>To: {person?.email || "(pick a person)"}</div>
-                <div style={{ fontWeight: 700, margin: "6px 0 10px" }}>{preview.subject || <span className="muted">(no subject)</span>}</div>
+                <div className="muted" style={{ fontSize: 12 }}>To: {draft.channel === "sms" ? (person?.phone ? formatPhone(person.phone) : "(pick a person)") : person?.email || "(pick a person)"}</div>
+                {draft.channel !== "sms" && <div style={{ fontWeight: 700, margin: "6px 0 10px" }}>{preview.subject || <span className="muted">(no subject)</span>}</div>}
                 <div style={{ whiteSpace: "pre-wrap", fontSize: 14, lineHeight: 1.5 }}>{preview.text}</div>
+                {draft.channel === "sms" && (() => { const g = smsSegments(preview.text); return (
+                  <div className="muted" style={{ fontSize: 12, marginTop: 8 }} title="Texts are billed per 160-character piece (70 with emoji or curly quotes)">
+                    {g.chars} characters · {g.segments} {g.segments === 1 ? "text" : "texts"}{g.unicode ? " (has emoji or special characters)" : ""}
+                  </div>); })()}
               </div>
             )}
 
@@ -414,8 +429,8 @@ export default function MessageTemplateEditor() {
               <button
                 className="secondary"
                 onClick={sendTest}
-                disabled={busy || !preview?.ok || !preview.subject || !preview.text.trim()}
-                title={sendBlockedReason || "Sends this preview to your own email address only."}
+                disabled={busy || !preview?.ok || (draft.channel !== "sms" && !preview.subject) || !preview.text.trim()}
+                title={sendBlockedReason || (draft.channel === "sms" ? "Texts this preview to the test number only." : "Sends this preview to your own email address only.")}
               >
                 {sending ? "Sending…" : "Send test to me"}
               </button>

@@ -11,6 +11,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { sendEmail } from "@/lib/notifications/send-email";
 import { textToHtml } from "@/lib/messages/fill";
+import { sendSms } from "@/lib/notifications/send-sms";
+import { formatPhone } from "@/lib/dialpad/events";
 
 async function requireAdmin(req: NextRequest): Promise<{ id: string; email: string } | null> {
   const token = req.headers.get("authorization")?.replace("Bearer ", "");
@@ -25,7 +27,7 @@ export async function POST(req: NextRequest) {
   const me = await requireAdmin(req);
   if (!me) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  let body: { templateId?: string; subject?: string; text?: string; employeeKey?: string; jobRequestId?: string };
+  let body: { templateId?: string; subject?: string; text?: string; employeeKey?: string; jobRequestId?: string; channel?: string };
   try {
     body = await req.json();
   } catch {
@@ -33,6 +35,22 @@ export async function POST(req: NextRequest) {
   }
   const subject = (body.subject ?? "").trim();
   const text = body.text ?? "";
+  // A Text template's test goes to the test number (DIALPAD_TEST_NUMBER), never a crew phone.
+  if (body.channel === "sms") {
+    const testNumber = process.env.DIALPAD_TEST_NUMBER;
+    if (!text.trim()) return NextResponse.json({ error: "The text needs a message." }, { status: 400 });
+    if (!testNumber) return NextResponse.json({ error: "No test number set up for texts." }, { status: 400 });
+    const r = await sendSms({
+      to: testNumber,
+      text,
+      eventType: "template_test",
+      templateId: body.templateId ?? null,
+      employeeKey: body.employeeKey ?? null,
+      jobRequestId: body.jobRequestId ?? null,
+      sentBy: me.id,
+    });
+    return NextResponse.json({ ...r, to: formatPhone(testNumber) });
+  }
   if (!subject || !text.trim()) {
     return NextResponse.json({ error: "The email needs a subject and a message." }, { status: 400 });
   }

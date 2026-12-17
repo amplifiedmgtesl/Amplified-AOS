@@ -527,6 +527,8 @@ AOS hides Social Security numbers and bank or card numbers in emails it receives
 
 ✉️ in the list marks an email, 💬 a text, 📞 a voicemail.
 
+**Texting:** **💬 New text** on Messages (or **💬 Text** in the New message window) sends a text from the Crew number to the people you pick; anyone without a mobile number is listed and skipped. In a text conversation, **Reply** sends a text. A counter shows how many characters and billed texts the message is (160 characters per text, 70 with emoji or curly quotes). People who replied STOP are never texted. On the dev (preview) system every text goes to the test number instead.
+
 - **Texts** with a person stay in one conversation; after 7 days with no texts, the next one starts a new conversation. A text conversation shows its last 7 days; **Full history** opens the person's page.
 - **Each voicemail** is its own item, with the transcript and **▶ Play voicemail** (no Dialpad login needed). Voicemails have no Reply; call them back by clicking the number.
 
@@ -538,7 +540,7 @@ Every email, text and voicemail with a person is listed, newest first, under **M
 
 1. Pick a **Job** if it's about one: it fills [job], [venue] and each person's own days. **+ Crew** adds everyone assigned. **All days** narrows to one day's crew.
 2. Add people by name, or type an email address, including someone who isn't in AOS yet (their reply still comes back here, linked to the job). A typed address that belongs to one employee is linked to them. Untick anyone who shouldn't get it. People with no email address are listed and skipped.
-3. Pick a **Template** or write it. Changes here are for this send only; the template itself changes under Maintenance → Message Templates.
+3. Pick a **Template** or write it (Message Templates have a **Type**: ✉️ Email with a subject, or 💬 Text, message only). Changes here are for this send only; the template itself changes under Maintenance → Message Templates.
 4. Check the **preview** on the right. With several people, **‹ ›** steps through each one's email.
 5. **Send**. With more than one person it asks you to confirm. Each person gets their own email, so nobody sees the others' addresses, and replies come back here to the right person and job.
 

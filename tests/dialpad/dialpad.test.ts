@@ -93,3 +93,27 @@ describe("reading events", () => {
     expect(vm.transcript).toBe("Running late");
   });
 });
+
+import { routeSms, smsSegments, toE164 } from "@/lib/dialpad/sms";
+
+describe("texts AOS sends", () => {
+  it("normalizes US numbers", () => {
+    expect(toE164("(614) 555-0100")).toBe("+16145550100");
+    expect(toE164("+1 614 555 0100")).toBe("+16145550100");
+    expect(toE164("555-0100")).toBeNull();
+  });
+
+  it("only production texts the real number; test systems use the test number", () => {
+    expect(routeSms({ to: "6145550100", isProduction: true })).toEqual({ deliverTo: "+16145550100", redirectedTo: null });
+    expect(routeSms({ to: "6145550100", isProduction: false, testNumber: "740-267-5936" })).toEqual({ deliverTo: "+17402675936", redirectedTo: "+17402675936" });
+    expect(routeSms({ to: "6145550100", isProduction: false })).toEqual({ deliverTo: null, redirectedTo: null });
+  });
+
+  it("counts billed pieces", () => {
+    expect(smsSegments("a".repeat(160)).segments).toBe(1);
+    expect(smsSegments("a".repeat(161)).segments).toBe(2);
+    expect(smsSegments("Hi 👍").unicode).toBe(true);
+    expect(smsSegments("a".repeat(71) + "’").segments).toBe(2);
+    expect(smsSegments("").segments).toBe(0);
+  });
+});

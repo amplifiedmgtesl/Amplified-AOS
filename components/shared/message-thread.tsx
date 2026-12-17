@@ -10,6 +10,7 @@ import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { ContactLink, EmailLink, PhoneLink } from "@/components/shared/contact-link";
 import { formatPhone } from "@/lib/dialpad/events";
+import { smsSegments } from "@/lib/dialpad/sms";
 import { fillTemplate } from "@/lib/messages/fill";
 import { buildValues, type CompanyRow, type ShiftRow } from "@/lib/messages/values";
 import { newPartOfReply, replySubject } from "@/lib/messages/threads";
@@ -93,11 +94,16 @@ export default function MessageThread({ id }: { id: string }) {
 
   useEffect(() => {
     reload();
-    listTemplates("email").then(({ templates }) => setTemplates(templates));
     loadCompany().then(setCompany);
     loadSenderName().then(setSenderName);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
+
+  // Reply templates of the conversation's kind (Text for texts, Email for email).
+  const replyChannel = thread?.channel === "sms" ? "sms" : "email";
+  useEffect(() => {
+    listTemplates(replyChannel).then(({ templates }) => setTemplates(templates));
+  }, [replyChannel]);
 
   useEffect(() => {
     if (!job || !person?.employee_key) { setShifts([]); return; }
@@ -134,10 +140,12 @@ export default function MessageThread({ id }: { id: string }) {
     if (!thread) return;
     setSending(true);
     setResult(null);
+    const isText = thread.channel === "sms";
     const { results, error } = await sendEmails({
       threadId: thread.id,
       templateId: templateId || null,
-      messages: [{ to: thread.contact_email ?? "", subject: filled.subject, text: filled.text }],
+      channel: isText ? "sms" : "email",
+      messages: [{ to: isText ? thread.contact_phone ?? "" : thread.contact_email ?? "", subject: isText ? "" : filled.subject, text: filled.text }],
     });
     setSending(false);
     if (error) { setResult({ ok: false, text: error }); return; }
@@ -164,7 +172,10 @@ export default function MessageThread({ id }: { id: string }) {
   const shown = [...messages]
     .filter((m) => thread.channel !== "sms" || newest - new Date(m.created_at).getTime() <= 7 * 86400000)
     .reverse();
-  const canReply = !!thread.contact_email && filled.ok && reply.trim() !== "" && !sending;
+  const isText = thread.channel === "sms";
+  const replyTo = isText ? thread.contact_phone : thread.contact_email;
+  const seg = smsSegments(filled.text);
+  const canReply = !!replyTo && filled.ok && reply.trim() !== "" && !sending;
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
@@ -294,12 +305,14 @@ export default function MessageThread({ id }: { id: string }) {
             {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
         </div>
-        {!thread.contact_email ? (
-          <div className="muted">This conversation has no email address to reply to.</div>
+        {!replyTo ? (
+          <div className="muted">{isText ? "This conversation has no phone number to text." : "This conversation has no email address to reply to."}</div>
         ) : (
           <>
-            <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>To {thread.contact_email} · {filled.subject}</div>
-            <textarea rows={7} value={reply} onChange={(e) => { setReply(e.target.value); setResult(null); }} style={{ width: "100%" }} placeholder={`Hi ${(person?.preferred_name || person?.first_name || "").trim() || "…"},`} />
+            <div className="muted" style={{ fontSize: 12, marginBottom: 4 }}>
+              {isText ? `Text to ${formatPhone(replyTo)}` : `To ${replyTo} · ${filled.subject}`}
+            </div>
+            <textarea rows={isText ? 3 : 7} value={reply} onChange={(e) => { setReply(e.target.value); setResult(null); }} style={{ width: "100%" }} placeholder={`Hi ${(person?.preferred_name || person?.first_name || "").trim() || "…"},`} />
             {reply.trim() && /\[/.test(reply) && (
               <div style={{ border: "1px solid var(--line)", borderRadius: 10, padding: 10, marginTop: 8, background: "#fff", whiteSpace: "pre-wrap", fontSize: 13 }}>
                 {filled.text}
@@ -310,8 +323,13 @@ export default function MessageThread({ id }: { id: string }) {
                 Fill in first: {[...filled.missing.map((x) => `[${x}]`), ...filled.unknown.map((x) => `[${x}]`)].join(", ")}
               </div>
             )}
+            {isText && reply.trim() && (
+              <div className="muted" style={{ fontSize: 12, marginTop: 4 }} title="Texts are billed per 160-character piece (70 with emoji or curly quotes)">
+                {seg.chars} characters · {seg.segments} {seg.segments === 1 ? "text" : "texts"}{seg.unicode ? " (has emoji or special characters)" : ""}
+              </div>
+            )}
             <div className="action-row" style={{ marginTop: 10 }}>
-              <button onClick={sendReply} disabled={!canReply} title="From jobs@amplified-aos.com, in this conversation. Marks it done.">
+              <button onClick={sendReply} disabled={!canReply} title={isText ? "Texts from the Crew number. Marks it done." : "From jobs@amplified-aos.com, in this conversation. Marks it done."}>
                 {sending ? "Sending…" : "Send reply"}
               </button>
               {result && (

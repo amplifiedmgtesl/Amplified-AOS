@@ -137,6 +137,7 @@ export default function MessagesInbox() {
         <input placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} style={{ flex: "1 1 180px" }} />
         <button className="secondary" title="Check for new messages" disabled={loading} onClick={() => setReloads((n) => n + 1)}>↻ Refresh</button>
         <Link href="/messages/new"><button>✉️ New email</button></Link>
+        <Link href="/messages/new?mode=text"><button>💬 New text</button></Link>
       </div>
 
       {error && <div style={{ color: "#b91c1c" }}>{error}</div>}

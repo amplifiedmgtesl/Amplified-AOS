@@ -26,6 +26,8 @@ import {
   type PersonPick,
 } from "@/lib/messages/templates-store";
 import { problemLabel } from "@/lib/messages/delivery";
+import { formatPhone, phoneKey } from "@/lib/dialpad/events";
+import { smsSegments } from "@/lib/dialpad/sms";
 import {
   loadEmailProblems,
   loadEmployee,
@@ -66,6 +68,9 @@ function nextFriday(): string {
 
 export default function MessageCompose() {
   const params = useSearchParams();
+  // Email or Text. Pay emails (?run=) are email only.
+  const [mode, setMode] = useState<"email" | "sms">(params.get("mode") === "text" && !params.get("run") ? "sms" : "email");
+  const isText = mode === "sms";
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [templateId, setTemplateId] = useState("");
   const [subject, setSubject] = useState("");
@@ -120,7 +125,7 @@ export default function MessageCompose() {
 
   // ── Load ──────────────────────────────────────────────────────────────
   useEffect(() => {
-    listTemplates("email").then(({ templates }) => {
+    listTemplates(params.get("mode") === "text" && !params.get("run") ? "sms" : "email").then(({ templates }) => {
       setTemplates(templates);
       const key = params.get("template");
       const t = key ? templates.find((x) => x.key === key || x.id === key) : null;
@@ -199,6 +204,17 @@ export default function MessageCompose() {
     return () => { cancelled = true; clearTimeout(t); };
   }, [query]);
 
+  function switchMode(next: "email" | "sms") {
+    if (next === mode) return;
+    setMode(next);
+    setTemplateId("");
+    setSubject("");
+    setBody("");
+    setItemLine("");
+    setOutcome(null);
+    listTemplates(next).then(({ templates }) => setTemplates(templates));
+  }
+
   function pickTemplate(id: string) {
     setTemplateId(id);
     const t = templates.find((x) => x.id === id);
@@ -227,6 +243,15 @@ export default function MessageCompose() {
   }
 
   function addTyped() {
+    if (isText) {
+      const k = phoneKey(typed);
+      if (!k) return;
+      setRows((cur) => (cur.some((r) => r.rid === k) ? cur : [...cur, {
+        employee_key: null, name: formatPhone(k), first_name: null, preferred_name: null, last_name: null, email: null, phone: k, rid: k, checked: true,
+      }]));
+      setTyped("");
+      return;
+    }
     const a = typed.trim().toLowerCase();
     if (!EMAIL_RE.test(a)) return;
     setRows((cur) => (cur.some((r) => r.rid === a) ? cur : [...cur, {
@@ -253,8 +278,9 @@ export default function MessageCompose() {
 
   const visible = rows.filter((r) => !dayFilter || (r.days ?? []).includes(dayFilter));
   const chosen = visible.filter((r) => r.checked);
-  const sendable = chosen.filter((r) => r.email && EMAIL_RE.test(r.email.trim()));
-  const noEmail = chosen.filter((r) => !r.email || !EMAIL_RE.test(r.email.trim()));
+  const hasAddress = (r: Row) => (isText ? !!phoneKey(r.phone) : !!r.email && EMAIL_RE.test(r.email.trim()));
+  const sendable = chosen.filter(hasAddress);
+  const noEmail = chosen.filter((r) => !hasAddress(r));
 
   // Fill for everyone being sent to; any failure blocks Send.
   const filled = useMemo(() => {
@@ -272,24 +298,26 @@ export default function MessageCompose() {
       return { row: r, result: fillTemplate({ subject, body, itemLine }, values, items) as FillResult };
     });
   }, [sendable, shiftsByKey, runPeople, job, company, senderName, payDate, subject, body, itemLine]);
+  const seg = smsSegments(filled[0]?.result.text ?? body);
 
   const problems = filled.filter((f) => !f.result.ok);
   const usesPayDate = /\[\s*pay date\s*!?\]/i.test(subject + body);
   const idx = Math.min(previewIndex, Math.max(0, filled.length - 1));
   const shown = filled[idx] ?? null;
-  const canSend = !sending && filled.length > 0 && problems.length === 0 && subject.trim() !== "" && body.trim() !== "";
+  const canSend = !sending && filled.length > 0 && problems.length === 0 && (isText || subject.trim() !== "") && body.trim() !== "";
 
   async function send() {
     setSending(true);
     setOutcome(null);
     const { results, error } = await sendEmails({
       templateId: templateId || null,
+      channel: mode,
       messages: filled.map((f) => ({
-        to: f.row.email!.trim(),
+        to: isText ? phoneKey(f.row.phone)! : f.row.email!.trim(),
         name: f.row.employee_key ? f.row.name : null,
         employeeKey: f.row.employee_key,
         jobRequestId: jobId || (f.row.employee_key ? runPeople.get(f.row.employee_key)?.jobId ?? null : null),
-        subject: f.result.subject,
+        subject: isText ? "" : f.result.subject,
         text: f.result.text,
       })),
     });
@@ -306,7 +334,13 @@ export default function MessageCompose() {
       {/* ── Left: who and what ───────────────────────────────────────── */}
       <div className="card">
         <div className="action-row" style={{ marginBottom: 10 }}>
-          <h2 className="section-title" style={{ margin: 0, flex: 1 }}>New email</h2>
+          <h2 className="section-title" style={{ margin: 0, flex: 1 }}>{isText ? "New text" : "New email"}</h2>
+          {!runId && (
+            <span className="action-row" style={{ gap: 4 }}>
+              <button className={isText ? "secondary" : undefined} onClick={() => switchMode("email")}>✉️ Email</button>
+              <button className={isText ? undefined : "secondary"} onClick={() => switchMode("sms")}>💬 Text</button>
+            </span>
+          )}
           <Link href="/messages" className="secondary" style={{ fontSize: 13 }}>Back to Messages</Link>
         </div>
 
@@ -335,15 +369,15 @@ export default function MessageCompose() {
             <div className="card" style={{ position: "absolute", zIndex: 5, left: 0, right: 0, top: "100%", padding: 6, maxHeight: 260, overflow: "auto" }}>
               {results.map((p) => (
                 <div key={p.employee_key} onMouseDown={() => addPerson(p)} style={{ padding: "6px 8px", cursor: "pointer" }}>
-                  {p.full_name} <span className="muted" style={{ fontSize: 12 }}>{p.email || "no email"}</span>
+                  {p.full_name} <span className="muted" style={{ fontSize: 12 }}>{isText ? (p.phone ? formatPhone(p.phone) : "no phone") : p.email || "no email"}</span>
                 </div>
               ))}
             </div>
           )}
         </div>
         <div className="action-row" style={{ marginBottom: 10 }}>
-          <input value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addTyped()} placeholder="or type an email address" style={{ flex: 1 }} />
-          <button className="secondary" onClick={addTyped} disabled={!EMAIL_RE.test(typed.trim())}>Add</button>
+          <input value={typed} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => e.key === "Enter" && addTyped()} placeholder={isText ? "or type a phone number" : "or type an email address"} style={{ flex: 1 }} />
+          <button className="secondary" onClick={addTyped} disabled={isText ? !phoneKey(typed) : !EMAIL_RE.test(typed.trim())}>Add</button>
         </div>
 
         {rows.length > 0 && (
@@ -370,9 +404,9 @@ export default function MessageCompose() {
                       <span style={{ color: "#b91c1c" }} title="No paid hours on this run. Check the run before emailing them."> · 0 hrs</span>
                     )}
                   </span>
-                  <span className="muted" style={{ color: r.email ? undefined : "#b91c1c" }}>
-                    {r.email || "no email"}
-                    {badAddresses.has((r.email ?? "").trim().toLowerCase()) && (
+                  <span className="muted" style={{ color: hasAddress(r) ? undefined : "#b91c1c" }}>
+                    {isText ? (phoneKey(r.phone) ? formatPhone(r.phone) : "no phone") : r.email || "no email"}
+                    {!isText && badAddresses.has((r.email ?? "").trim().toLowerCase()) && (
                       <span style={{ color: "#b91c1c", display: "block", fontSize: 12 }}>{problemLabel(badAddresses.get((r.email ?? "").trim().toLowerCase())!)}</span>
                     )}
                   </span>
@@ -389,10 +423,15 @@ export default function MessageCompose() {
           {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
         </select>
 
-        <label className="field-label">Subject</label>
-        <input value={subject} onChange={(e) => { setSubject(e.target.value); setOutcome(null); }} style={{ width: "100%", marginBottom: 10 }} />
+        {!isText && <label className="field-label">Subject</label>}
+        {!isText && <input value={subject} onChange={(e) => { setSubject(e.target.value); setOutcome(null); }} style={{ width: "100%", marginBottom: 10 }} />}
         <label className="field-label">Message</label>
-        <textarea value={body} onChange={(e) => { setBody(e.target.value); setOutcome(null); }} rows={12} style={{ width: "100%" }} />
+        <textarea value={body} onChange={(e) => { setBody(e.target.value); setOutcome(null); }} rows={isText ? 5 : 12} style={{ width: "100%" }} />
+        {isText && body.trim() && (
+          <div className="muted" style={{ fontSize: 12, marginTop: 4 }} title="Texts are billed per 160-character piece (70 with emoji or curly quotes)">
+            {seg.chars} characters · {seg.segments} {seg.segments === 1 ? "text" : "texts"} each{seg.unicode ? " (has emoji or special characters)" : ""}
+          </div>
+        )}
         {/\[\s*items\s*!?\]/i.test(body) && (
           <>
             <label className="field-label" style={{ marginTop: 10 }}>Line per shift ([items])</label>
@@ -411,7 +450,7 @@ export default function MessageCompose() {
       <div className="card">
         <div className="action-row" style={{ marginBottom: 8 }}>
           <strong style={{ flex: 1 }}>
-            {filled.length === 0 ? "Preview" : filled.length === 1 ? "Goes to 1 person" : `Goes to ${filled.length} people, one email each`}
+            {filled.length === 0 ? "Preview" : filled.length === 1 ? "Goes to 1 person" : `Goes to ${filled.length} people, one ${isText ? "text" : "email"} each`}
           </strong>
           {filled.length > 1 && (
             <>
@@ -425,18 +464,18 @@ export default function MessageCompose() {
         <div style={{ border: "1px solid var(--line)", borderRadius: 10, padding: 14, background: "#fff", minHeight: 160 }}>
           {shown ? (
             <>
-              <div className="muted" style={{ fontSize: 12 }}>To: {shown.row.email}</div>
-              <div style={{ fontWeight: 700, margin: "4px 0 10px" }}>{shown.result.subject || <span className="muted">(no subject)</span>}</div>
+              <div className="muted" style={{ fontSize: 12 }}>To: {isText ? formatPhone(shown.row.phone) : shown.row.email}</div>
+              {!isText && <div style={{ fontWeight: 700, margin: "4px 0 10px" }}>{shown.result.subject || <span className="muted">(no subject)</span>}</div>}
               <div style={{ whiteSpace: "pre-wrap", fontSize: 14 }}>{shown.result.text}</div>
             </>
           ) : (
-            <div className="muted">Add people and write the email.</div>
+            <div className="muted">Add people and write the {isText ? "text" : "email"}.</div>
           )}
         </div>
 
         {noEmail.length > 0 && (
           <div style={{ color: "#b45309", fontSize: 13, marginTop: 8 }}>
-            No email address, not sent: {noEmail.map((r) => r.name).join(", ")}
+            {isText ? "No phone number" : "No email address"}, not sent: {noEmail.map((r) => r.name).join(", ")}
           </div>
         )}
         {problems.length > 0 && (
@@ -449,8 +488,8 @@ export default function MessageCompose() {
 
         <div className="action-row" style={{ marginTop: 12 }}>
           {!confirming ? (
-            <button onClick={() => (filled.length > 1 ? setConfirming(true) : send())} disabled={!canSend} title="From jobs@amplified-aos.com. Replies come back to Messages.">
-              {sending ? "Sending…" : filled.length > 1 ? `Send ${filled.length} emails` : "Send"}
+            <button onClick={() => (filled.length > 1 ? setConfirming(true) : send())} disabled={!canSend} title={isText ? "From the Crew number. Replies come back to Messages." : "From jobs@amplified-aos.com. Replies come back to Messages."}>
+              {sending ? "Sending…" : filled.length > 1 ? `Send ${filled.length} ${isText ? "texts" : "emails"}` : "Send"}
             </button>
           ) : (
             <>

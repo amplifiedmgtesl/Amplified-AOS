@@ -15,10 +15,17 @@
  *
  * On the test system every email goes to the sender (routing.ts) and only
  * the first of a multi-person send is delivered.
+ *
+ * channel "sms": texts instead (no subject; `to` is a phone number). Each
+ * person's text goes in their text conversation from the last 7 days, or a
+ * new one. On the test system every text goes to DIALPAD_TEST_NUMBER.
  */
 
 import { NextRequest, NextResponse } from "next/server";
 import { sendEmail } from "@/lib/notifications/send-email";
+import { sendSms } from "@/lib/notifications/send-sms";
+import { employeeForPhone, latestThreadForPhone } from "@/lib/dialpad/server";
+import { formatPhone, phoneKey } from "@/lib/dialpad/events";
 import { textToHtml } from "@/lib/messages/fill";
 import { bareAddress } from "@/lib/messages/threads";
 import {
@@ -46,7 +53,7 @@ export async function POST(req: NextRequest) {
   const me = await officeUserFromToken(req.headers.get("authorization")?.replace("Bearer ", ""));
   if (!me) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
-  let body: { templateId?: string | null; threadId?: string | null; messages?: OutMessage[] };
+  let body: { templateId?: string | null; threadId?: string | null; channel?: "email" | "sms"; messages?: OutMessage[] };
   try {
     body = await req.json();
   } catch {
@@ -57,6 +64,7 @@ export async function POST(req: NextRequest) {
   if (messages.length > MAX_PER_SEND) {
     return NextResponse.json({ error: `At most ${MAX_PER_SEND} people in one send.` }, { status: 400 });
   }
+  if (body.channel === "sms") return sendTexts(me.id, body.templateId ?? null, body.threadId ?? null, messages);
   for (const m of messages) {
     if (!(m.subject ?? "").trim() || !(m.text ?? "").trim()) {
       return NextResponse.json({ error: "Every email needs a subject and a message." }, { status: 400 });
@@ -138,6 +146,78 @@ export async function POST(req: NextRequest) {
     if (r.status === "sent" || r.status === "queued") delivered++;
     await touchThread(thread.id, { direction: "outbound", text: m.text!, status: "open", by: me.id });
     results.push({ to, ...r, threadId: thread.id });
+  }
+  return NextResponse.json({ results });
+}
+
+async function sendTexts(meId: string, templateId: string | null, threadId: string | null, messages: OutMessage[]) {
+  for (const m of messages) {
+    if (!(m.text ?? "").trim()) return NextResponse.json({ error: "Every text needs a message." }, { status: 400 });
+  }
+  // Reply in a text conversation.
+  if (threadId) {
+    if (messages.length !== 1) return NextResponse.json({ error: "A reply goes to one person." }, { status: 400 });
+    const thread = await threadById(threadId);
+    if (!thread) return NextResponse.json({ error: "That conversation wasn't found." }, { status: 404 });
+    if (!phoneKey(thread.contact_phone)) return NextResponse.json({ error: "This conversation has no phone number to text." }, { status: 400 });
+    const text = messages[0].text!;
+    const r = await sendSms({
+      to: thread.contact_phone!,
+      text,
+      eventType: "reply",
+      templateId,
+      employeeKey: thread.employee_key,
+      jobRequestId: thread.job_request_id,
+      sentBy: meId,
+      threadId: thread.id,
+    });
+    if (r.status === "sent" || r.status === "queued") {
+      await touchThread(thread.id, { direction: "outbound", text, status: "done", unread: false, by: meId });
+    }
+    return NextResponse.json({ results: [{ to: formatPhone(thread.contact_phone), ...r, threadId: thread.id }] });
+  }
+
+  const results: any[] = [];
+  let delivered = 0;
+  for (const m of messages) {
+    const key = phoneKey(m.to);
+    if (!key) {
+      results.push({ to: m.to ?? "", status: "failed", error: "Not a phone number." });
+      continue;
+    }
+    const employeeKey = m.employeeKey ?? (await employeeForPhone(key))?.key ?? null;
+    let thread = await latestThreadForPhone(key);
+    if (!thread) {
+      try {
+        thread = await createThread({
+          subject: `Texts with ${m.name || formatPhone(key)}`,
+          channel: "sms",
+          employeeKey,
+          jobRequestId: m.jobRequestId ?? null,
+          contactPhone: key,
+          contactName: m.name ?? null,
+          status: "open",
+          createdBy: meId,
+        });
+      } catch (e: any) {
+        results.push({ to: formatPhone(key), status: "failed", error: String(e?.message ?? e) });
+        continue;
+      }
+    }
+    const r = await sendSms({
+      to: key,
+      text: m.text!,
+      eventType: "manual",
+      templateId,
+      employeeKey,
+      jobRequestId: m.jobRequestId ?? thread.job_request_id ?? null,
+      sentBy: meId,
+      threadId: thread.id,
+      testBulkSkip: delivered > 0,
+    });
+    if (r.status === "sent" || r.status === "queued") delivered++;
+    await touchThread(thread.id, { direction: "outbound", text: m.text!, status: "open", by: meId });
+    results.push({ to: formatPhone(key), ...r, threadId: thread.id });
   }
   return NextResponse.json({ results });
 }
