@@ -82,6 +82,7 @@ export async function sendInvites(o: {
   /** Re-send: these invite rows (people who haven't answered). */
   inviteIds?: string[];
   by: string;
+  byEmail?: string | null;
 }): Promise<{ results: (CrewSend & { kind: string })[] }> {
   const ctx = await loadJobContext(o.jobId);
   if (!ctx) throw new Error("Job not found");
@@ -153,7 +154,7 @@ export async function sendInvites(o: {
       } else {
         const r = await sendEmailOne({
           person, subject: f.subject, text: f.text, html: f.html, eventType: "invite", templateId: emailTpl.id, jobId: o.jobId, by: o.by,
-          entityType: "job_invite", entityId: inv.id, category: "invite", batchId, testBulkSkip: emailsDelivered > 0,
+          entityType: "job_invite", entityId: inv.id, category: "invite", batchId, testBulkSkip: emailsDelivered > 0, senderEmail: o.byEmail,
         });
         if (sentOk(r.status)) emailsDelivered++;
         patch.email_log_id = r.logId ?? null;
@@ -178,7 +179,7 @@ export async function personalCalendarLink(jobId: string, employeeKey: string): 
   return `${siteUrl()}/job/${await ensureShareCode(jobId)}/calendar?p=${await ensurePpeToken(employeeKey)}`;
 }
 
-export async function sendBookedTexts(o: { jobId: string; by: string; employeeKeys?: string[] }): Promise<{ results: (CrewSend & { kind: string })[] }> {
+export async function sendBookedTexts(o: { jobId: string; by: string; byEmail?: string | null; employeeKeys?: string[] }): Promise<{ results: (CrewSend & { kind: string })[] }> {
   const ctx = await loadJobContext(o.jobId);
   if (!ctx) throw new Error("Job not found");
   const notReady = jobNotReady(ctx);
@@ -249,7 +250,7 @@ export async function sendBookedTexts(o: { jobId: string; by: string; employeeKe
       } else {
         const r = await sendEmailOne({
           person, subject: f.subject, text: f.text, html: f.html, eventType: "booked", templateId: bookedEmail.id, jobId: o.jobId, by: o.by,
-          category: "booked", batchId, testBulkSkip: emailsDelivered > 0,
+          category: "booked", batchId, testBulkSkip: emailsDelivered > 0, senderEmail: o.byEmail,
         });
         results.push({ kind: "email", ...r });
         if (sentOk(r.status)) { emailsDelivered++; ok = true; }

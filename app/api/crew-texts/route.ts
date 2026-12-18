@@ -34,16 +34,16 @@ export async function POST(req: NextRequest) {
         const people = Array.isArray(b.people) ? b.people.filter((p: any) => p?.employeeKey || (p?.name && (p?.phone || p?.email))).slice(0, 500) : [];
         if (!people.length) return NextResponse.json({ error: "Pick people to invite." }, { status: 400 });
         if (!String(b.body ?? "").trim()) return NextResponse.json({ error: "Write the invite text." }, { status: 400 });
-        return NextResponse.json(await sendInvites({ jobId, body: String(b.body), people, by: me.id }));
+        return NextResponse.json(await sendInvites({ jobId, body: String(b.body), people, by: me.id, byEmail: me.email }));
       }
       case "resend": {
         const { data } = await supabaseAdmin.from("job_invites").select("id, answer").eq("job_request_id", jobId);
         const inviteIds = ((data ?? []) as any[]).filter((r) => !r.answer).map((r) => r.id as string);
         if (!inviteIds.length) return NextResponse.json({ error: "Everyone invited has answered." }, { status: 400 });
-        return NextResponse.json(await sendInvites({ jobId, body: String(b.body ?? ""), inviteIds, by: me.id }));
+        return NextResponse.json(await sendInvites({ jobId, body: String(b.body ?? ""), inviteIds, by: me.id, byEmail: me.email }));
       }
       case "booked":
-        return NextResponse.json(await sendBookedTexts({ jobId, by: me.id, employeeKeys: Array.isArray(b.employeeKeys) ? b.employeeKeys : undefined }));
+        return NextResponse.json(await sendBookedTexts({ jobId, by: me.id, byEmail: me.email, employeeKeys: Array.isArray(b.employeeKeys) ? b.employeeKeys : undefined }));
       case "day_now":
         if (!b.dayId) return NextResponse.json({ error: "No day" }, { status: 400 });
         return NextResponse.json(await sendDayTextsNow({ jobId, dayId: String(b.dayId), by: me.id }));

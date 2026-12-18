@@ -402,6 +402,8 @@ export async function sendEmailOne(o: {
   category?: string | null;
   batchId?: string | null;
   testBulkSkip?: boolean;
+  /** Who sent it: on the test system the email goes to them instead. */
+  senderEmail?: string | null;
 }): Promise<CrewSend & { threadId: string | null }> {
   const name = personName(o.person);
   const email = (o.person.email ?? "").trim();
@@ -424,6 +426,7 @@ export async function sendEmailOne(o: {
     category: o.category ?? null,
     batchId: o.batchId ?? null,
     testBulkSkip: o.testBulkSkip,
+    senderEmail: o.senderEmail ?? null,
   });
   if (r.status === "sent" || r.status === "queued") {
     await touchThread(thread.id, { direction: "outbound", text: o.text, by: o.by, category: o.category ?? null });

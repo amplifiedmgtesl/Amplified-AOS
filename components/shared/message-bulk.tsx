@@ -14,6 +14,8 @@ import { useAppPaths } from "@/lib/nav/paths";
 import { batchesOf, bulkCountLabel, groupBulk } from "@/lib/messages/bulk";
 import { CATEGORY_LABEL, type Category } from "@/lib/crew-texts/logic";
 import { employeeNames, jobNames, listBulkRows, userNames, type BulkRow } from "@/lib/messages/messages-store";
+import { supabase } from "@/lib/supabase/client";
+import { formatPhone } from "@/lib/dialpad/events";
 
 const fmt = (iso: string) => new Date(iso).toLocaleString([], { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" });
 
@@ -39,11 +41,17 @@ export default function MessageBulk() {
     if (!jobId || !kind) return;
     listBulkRows({ jobRequestId: jobId, category: kind }).then(async (r) => {
       setRows(r);
-      const [p, j, u] = await Promise.all([
+      const [p, j, u, inv] = await Promise.all([
         employeeNames(r.map((x) => x.employee_key ?? "")),
         jobNames([jobId]),
         userNames(r.map((x) => x.sent_by ?? "")),
+        supabase.from("job_invites").select("name, phone, email").eq("job_request_id", jobId).is("employee_key", null),
       ]);
+      // People invited who aren't in AOS: by the number or address it went to.
+      for (const i of (inv.data ?? []) as any[]) {
+        if (i.phone) p.set(`to:${formatPhone(i.phone)}`, i.name);
+        if (i.email) p.set(`to:${String(i.email).toLowerCase()}`, i.name);
+      }
       setPeople(p);
       setJobName(j.get(jobId) ?? "");
       setSenders(u);
@@ -91,7 +99,7 @@ export default function MessageBulk() {
                         <tbody>
                           {(b.rows as BulkRow[]).map((r) => {
                             const d = deliveredText(r);
-                            const who = (r.employee_key && people.get(r.employee_key)) || r.to_address || "";
+                            const who = (r.employee_key && people.get(r.employee_key)) || people.get(`to:${(r.to_address ?? "").toLowerCase()}`) || r.to_address || "";
                             return (
                               <tr key={r.id}>
                                 <td>{r.channel === "email" ? "✉️" : "💬"} {r.employee_key ? <Link href={paths.employee(r.employee_key, "messages")}>{who}</Link> : who}</td>
