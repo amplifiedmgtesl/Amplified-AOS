@@ -59,6 +59,17 @@ export function findReplyToken(addresses: (string | null | undefined)[], domain:
   return null;
 }
 
+/** The job code in a job's own address (job-<code>@our domain), upper-case; null if none. */
+export function findJobCode(addresses: (string | null | undefined)[], domain: string): string | null {
+  const d = domain.toLowerCase().replace(/\./g, "\\.");
+  const re = new RegExp(`^job-([a-z0-9]{4,12})@${d}$`, "i");
+  for (const a of addresses) {
+    const m = bareAddress(a).match(re);
+    if (m) return m[1].toUpperCase();
+  }
+  return null;
+}
+
 /** "Re: RE: Fwd: Paid 12/18" → "Paid 12/18" (for showing and matching). */
 export function baseSubject(subject: string | null | undefined): string {
   let s = (subject ?? "").trim();

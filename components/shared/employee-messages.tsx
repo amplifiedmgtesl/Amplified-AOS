@@ -9,6 +9,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useAppPaths } from "@/lib/nav/paths";
 import { loadPersonMessages, type PersonMessage } from "@/lib/messages/messages-store";
 import { accessToken } from "@/lib/messages/templates-store";
 
@@ -27,6 +28,7 @@ function stamp(iso: string): string {
 }
 
 export default function EmployeeMessages({ employeeKey, readOnly }: { employeeKey: string; readOnly?: boolean }) {
+  const paths = useAppPaths();
   const [rows, setRows] = useState<PersonMessage[] | null>(null);
   const [all, setAll] = useState(false);
 
@@ -69,7 +71,7 @@ export default function EmployeeMessages({ employeeKey, readOnly }: { employeeKe
                   {readOnly ? (
                     <span style={{ whiteSpace: "pre-wrap" }}>{m.body || m.body_snippet || "(no text)"}</span>
                   ) : m.thread_id ? (
-                    <Link href={`/messages/${encodeURIComponent(m.thread_id)}`}>{m.subject || m.body_snippet || "(no text)"}</Link>
+                    <Link href={paths.thread(m.thread_id)}>{m.subject || m.body_snippet || "(no text)"}</Link>
                   ) : (
                     m.subject || m.body_snippet || "(no text)"
                   )}

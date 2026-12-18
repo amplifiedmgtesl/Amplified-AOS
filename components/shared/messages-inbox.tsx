@@ -1,17 +1,24 @@
 "use client";
 
 /**
- * Messages (PLAN.md §7): every email conversation AOS has, newest first.
- * "Needs a person" = mail that came in and nobody has answered yet.
+ * Messages (PLAN.md §7): every conversation AOS has (email, text,
+ * voicemail), newest first. "Needs a person" = it came in and nobody has
+ * answered yet. Bulk crew messages (invites, You're booked, PPE, payroll
+ * setup, evening-before) show as ONE line per kind per job (no reply there);
+ * a person's conversation shows again once they answer.
  */
 
 import { ContactLink } from "@/components/shared/contact-link";
 import { formatPhone } from "@/lib/dialpad/events";
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useAppPaths } from "@/lib/nav/paths";
 import { useRouter, useSearchParams } from "next/navigation";
+import { bulkCountLabel, groupBulk, type BulkGroup } from "@/lib/messages/bulk";
+import { CATEGORY_LABEL, type Category } from "@/lib/crew-texts/logic";
 import {
   employeeNames,
+  listBulkRows,
   jobNames,
   listThreads,
   type InboxFilter,
@@ -57,6 +64,7 @@ const TYPE_OPTIONS: { id: string; label: string }[] = [
 export default function MessagesInbox() {
   const router = useRouter();
   const params = useSearchParams();
+  const paths = useAppPaths();
   // The tab comes from ?view=, else the one last used (kept for this browser
   // tab, so coming back from a conversation lands on the same list).
   const isView = (v: string | null): v is InboxFilter => !!v && FILTERS.some((f) => f.id === v);
@@ -69,6 +77,7 @@ export default function MessagesInbox() {
     setFilter(isView(remembered) ? remembered : "needs_person");
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
+  const [bulk, setBulk] = useState<BulkGroup[]>([]);
   const [people, setPeople] = useState<Map<string, string>>(new Map());
   const [jobs, setJobs] = useState<Map<string, string>>(new Map());
   const [loading, setLoading] = useState(true);
@@ -90,13 +99,18 @@ export default function MessagesInbox() {
     if (!filter) return;
     let cancelled = false;
     setLoading(true);
-    listThreads(filter).then(async ({ threads, error }) => {
+    // Bulk lines go with what's waiting on them (and All).
+    const wantBulk = filter === "open" || filter === "all";
+    Promise.all([listThreads(filter, { limit: 400 }), wantBulk ? listBulkRows() : Promise.resolve([])]).then(async ([{ threads, error }, bulkRows]) => {
       if (cancelled) return;
-      setThreads(threads);
+      // A conversation whose last message is a bulk one sits under its bulk line.
+      setThreads(threads.filter((t) => !(t.last_category && t.last_direction === "outbound")));
+      const groups = groupBulk(bulkRows);
+      setBulk(groups);
       setError(error);
       const [p, j] = await Promise.all([
         employeeNames(threads.map((t) => t.employee_key ?? "")),
-        jobNames(threads.map((t) => t.job_request_id ?? "")),
+        jobNames([...threads.map((t) => t.job_request_id ?? ""), ...groups.map((g) => g.jobRequestId)]),
       ]);
       if (cancelled) return;
       setPeople(p);
@@ -109,7 +123,7 @@ export default function MessagesInbox() {
   useEffect(() => {
     if (!filter) return;
     sessionStorage.setItem(VIEW_KEY, filter);
-    if (params.get("view") !== filter) router.replace(`/messages?view=${filter}`);
+    if (params.get("view") !== filter) router.replace(`${paths.messages}?view=${filter}`);
   }, [filter]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const s = search.trim().toLowerCase();
@@ -118,6 +132,15 @@ export default function MessagesInbox() {
     (typeFilter === "all" || (t.channel ?? "email") === typeFilter) &&
     (!s || [t.subject, t.contact_email, t.contact_phone, t.contact_name, people.get(t.employee_key ?? ""), jobs.get(t.job_request_id ?? ""), t.last_snippet]
       .some((v) => (v ?? "").toLowerCase().includes(s))));
+  const shownBulk = bulk.filter((g) =>
+    readFilter !== "unread" &&
+    (typeFilter === "all" || (typeFilter === "sms" ? g.texts > 0 : typeFilter === "email" ? g.emails > 0 : false)) &&
+    (!s || [CATEGORY_LABEL[g.category as Category], jobs.get(g.jobRequestId)].some((v) => (v ?? "").toLowerCase().includes(s))));
+  // Threads and bulk lines together, newest first.
+  const lines: ({ kind: "thread"; at: string; t: ThreadSummary } | { kind: "bulk"; at: string; g: BulkGroup })[] = [
+    ...shown.map((t) => ({ kind: "thread" as const, at: t.last_message_at, t })),
+    ...shownBulk.map((g) => ({ kind: "bulk" as const, at: g.lastAt, g })),
+  ].sort((a, b) => b.at.localeCompare(a.at));
   const narrowed = readFilter !== "all" || typeFilter !== "all" || !!s;
 
   return (
@@ -136,14 +159,14 @@ export default function MessagesInbox() {
         </select>
         <input placeholder="Search" value={search} onChange={(e) => setSearch(e.target.value)} style={{ flex: "1 1 180px" }} />
         <button className="secondary" title="Check for new messages" disabled={loading} onClick={() => setReloads((n) => n + 1)}>↻ Refresh</button>
-        <Link href="/messages/new"><button>✉️ New email</button></Link>
-        <Link href="/messages/new?mode=text"><button>💬 New text</button></Link>
+        <Link href={paths.newMessage()}><button>✉️ New email</button></Link>
+        <Link href={paths.newMessage("mode=text")}><button>💬 New text</button></Link>
       </div>
 
       {error && <div style={{ color: "#b91c1c" }}>{error}</div>}
       {loading ? (
         <div className="muted">Loading…</div>
-      ) : shown.length === 0 ? (
+      ) : lines.length === 0 ? (
         <div className="muted" style={{ padding: 12 }}>{narrowed ? "No conversations match." : filter === "needs_person" ? "Nothing waiting." : "No conversations."}</div>
       ) : (
         <table>
@@ -156,8 +179,22 @@ export default function MessagesInbox() {
             </tr>
           </thead>
           <tbody>
-            {shown.map((t) => (
-              <tr key={t.id} className={`msg-row${t.unread ? " msg-unread" : ""}`} onClick={() => router.push(`/messages/${t.id}`)}>
+            {lines.map((line) => line.kind === "bulk" ? (
+              <tr key={`bulk-${line.g.key}`} className="msg-row" onClick={() => router.push(paths.bulk(line.g.jobRequestId, line.g.category))} title="Every send of this kind on the job: who it went to and delivery">
+                <td style={{ whiteSpace: "nowrap" }}>
+                  <span title="Bulk send">📣</span>{" "}<span title="Went out">↗</span>{" "}{when(line.g.lastAt)}
+                </td>
+                <td>{bulkCountLabel(line.g)}</td>
+                <td>
+                  {CATEGORY_LABEL[line.g.category as Category] ?? line.g.category}
+                  <div className="muted" style={{ fontSize: 12, fontWeight: 400 }}>
+                    {[line.g.texts ? `${line.g.texts} texts` : "", line.g.emails ? `${line.g.emails} emails` : "", line.g.failed ? `${line.g.failed} failed` : ""].filter(Boolean).join(" · ")}
+                  </div>
+                </td>
+                <td style={{ fontSize: 13 }}>{jobs.get(line.g.jobRequestId) || ""}</td>
+              </tr>
+            ) : ((t) => (
+              <tr key={t.id} className={`msg-row${t.unread ? " msg-unread" : ""}`} onClick={() => router.push(paths.thread(t.id))}>
                 <td style={{ whiteSpace: "nowrap" }}>
                   <span title={CHANNEL_LABEL[t.channel] ?? "Email"}>{CHANNEL_ICON[t.channel] ?? "✉️"}</span>{" "}
                   <span title={t.last_direction === "inbound" ? "Last message came in" : "Last message went out"}>{t.last_direction === "inbound" ? "↙" : "↗"}</span>{" "}
@@ -173,7 +210,7 @@ export default function MessagesInbox() {
                 </td>
                 <td style={{ fontSize: 13 }}>{jobs.get(t.job_request_id ?? "") || ""}</td>
               </tr>
-            ))}
+            ))(line.t))}
           </tbody>
         </table>
       )}

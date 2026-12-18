@@ -103,3 +103,76 @@ describe("replyAnswer: the answer a reply leads with", () => {
     expect(replyAnswer("Nobody told me")).toEqual({ answer: "read", more: true });
   });
 });
+
+import { jobPageMissing, missingSentence, categoryFor, dayReplyCounts, replyCountLabel, dayEventTimes, icsCalendar, googleCalendarUrl, nameKey, looksLikeEmail } from "@/lib/crew-texts/logic";
+
+describe("jobPageMissing", () => {
+  const job = { venue: "Nationwide Arena", venue_address: "200 W Nationwide Blvd", city: "Columbus" };
+  it("is ready with venue, address and a time each day", () => {
+    expect(jobPageMissing(job, [{ event_date: "2026-12-18", call_time: "07:00" }, { event_date: "2026-12-19", start_time: "08:00" }])).toEqual([]);
+  });
+  it("lists what's missing", () => {
+    const m = jobPageMissing({ venue: "", venue_address: "", city: "Columbus" }, [{ event_date: "2026-12-18" }, { event_date: "2026-12-19", call_time: "07:00" }]);
+    expect(m).toEqual(["the venue name", "the venue address (street and city)", "a call time on 1 day"]);
+    expect(missingSentence(m)).toBe("Job page not ready: add the venue name, the venue address (street and city) and a call time on 1 day.");
+  });
+  it("needs work days", () => {
+    expect(jobPageMissing(job, [])).toEqual(["the work days"]);
+  });
+});
+
+describe("categoryFor", () => {
+  it("maps crew texts and pay emails", () => {
+    expect(categoryFor("invite")).toBe("invite");
+    expect(categoryFor("day_before")).toBe("day_before");
+    expect(categoryFor("hours_received")).toBe("pay");
+    expect(categoryFor("paid")).toBe("pay");
+    expect(categoryFor("manual")).toBeNull();
+    expect(categoryFor(null)).toBeNull();
+  });
+});
+
+describe("dayReplyCounts", () => {
+  it("counts each person once", () => {
+    const c = dayReplyCounts([
+      { employeeKey: "a", dayTextAt: "x", coming: "no" },
+      { employeeKey: "a", dayTextAt: "x", coming: null },
+      { employeeKey: "b", dayTextAt: "x", coming: null },
+      { employeeKey: "c", dayTextAt: "x", coming: "yes" },
+      { employeeKey: "d", dayTextAt: null, coming: null },
+    ]);
+    expect(c).toEqual({ notComing: 1, noReply: 1 });
+    expect(replyCountLabel(c)).toBe("1 not coming · 1 no reply");
+    expect(replyCountLabel({ notComing: 0, noReply: 0 })).toBe("");
+  });
+});
+
+describe("calendar", () => {
+  it("runs overnight when the end is before the start", () => {
+    const { start, end } = dayEventTimes({ eventDate: "2026-12-18", startMinutes: 20 * 60, endMinutes: 2 * 60, tz: "America/New_York" });
+    expect(start.toISOString()).toBe("2026-12-19T01:00:00.000Z");
+    expect(end.toISOString()).toBe("2026-12-19T07:00:00.000Z");
+  });
+  it("uses the day's hours when there's no end", () => {
+    const { start, end } = dayEventTimes({ eventDate: "2026-07-01", startMinutes: 8 * 60, endMinutes: null, hours: 5, tz: "America/Chicago" });
+    expect(start.toISOString()).toBe("2026-07-01T13:00:00.000Z");
+    expect(end.toISOString()).toBe("2026-07-01T18:00:00.000Z");
+  });
+  it("writes an .ics file and a Google link", () => {
+    const ev = { uid: "u1@aos", title: "Job, Arena", start: new Date("2026-12-18T12:30:00Z"), end: new Date("2026-12-18T21:00:00Z"), location: "200 W Nationwide Blvd, Columbus", description: "Line 1\nLine 2" };
+    const ics = icsCalendar([ev], new Date("2026-12-17T00:00:00Z"));
+    expect(ics).toContain("DTSTART:20261218T123000Z");
+    expect(ics).toContain("SUMMARY:Job\\, Arena");
+    expect(ics).toContain("DESCRIPTION:Line 1\\nLine 2");
+    expect(ics.endsWith("END:VCALENDAR\r\n")).toBe(true);
+    expect(googleCalendarUrl(ev)).toContain("dates=20261218T123000Z%2F20261218T210000Z");
+  });
+});
+
+describe("new people", () => {
+  it("normalizes names and checks emails", () => {
+    expect(nameKey("  Jack  O'Stone ")).toBe("jack o stone");
+    expect(looksLikeEmail("a@b.co")).toBe(true);
+    expect(looksLikeEmail("a@b")).toBe(false);
+  });
+});

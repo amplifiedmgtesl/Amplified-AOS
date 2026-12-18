@@ -138,10 +138,15 @@ async function handleSms(e: Record<string, any>) {
   // plain YES / NO is handled; a reply with more words ("Yes Friday") is
   // recorded too but still needs a person to read it.
   let handled = false;
-  if (!optWord && (thread.employee_key ?? person?.key)) {
+  if (!optWord) {
     try {
-      const r = await applyReply((thread.employee_key ?? person?.key)!, text);
+      const r = await applyReply(thread.employee_key ?? person?.key ?? null, text, sms.contactPhone);
       handled = r.kind !== null && r.answer !== "read" && !r.more;
+      // File the reply on the job it answers (the conversation may be older).
+      if (r.jobId) {
+        await supabaseAdmin.from("notification_log").update({ job_request_id: r.jobId, category: r.kind === "invite" ? "invite" : r.kind === "day" ? "day_before" : null })
+          .eq("provider", "dialpad").eq("provider_message_id", sms.id).eq("direction", "inbound");
+      }
     } catch (e: any) {
       console.error("[messages:dialpad] reply matching failed:", e?.message ?? e);
     }

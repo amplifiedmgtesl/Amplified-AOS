@@ -217,7 +217,7 @@ export default function EmployeeProfile({
           <h2 className="section-title" style={{ margin: 0 }}>Employee Profile{activeEmployee.fullName ? ` — ${activeEmployee.fullName}` : ""}</h2>
           <div className="action-row" style={{ gap: 10, alignItems: "baseline" }}>
             {!basePath.startsWith("/lead") && activeEmployee.employeeKey && (
-              <a className="hide-print" href={`/messages/new?employee=${encodeURIComponent(activeEmployee.employeeKey)}`} title={activeEmployee.email ? `Email ${activeEmployee.email} from jobs@amplified-aos.com` : "No email address on file"} style={{ fontSize: 13 }}>
+              <a className="hide-print" href={`${basePath.startsWith("/lead") ? "/lead/messages" : "/messages"}/new?employee=${encodeURIComponent(activeEmployee.employeeKey)}`} title={activeEmployee.email ? `Email ${activeEmployee.email} from jobs@amplified-aos.com` : "No email address on file"} style={{ fontSize: 13 }}>
                 ✉️ Email
               </a>
             )}
@@ -240,7 +240,7 @@ export default function EmployeeProfile({
             <div><small>Full Name</small><input value={activeEmployee.fullName} onChange={(e)=>updateActiveField("fullName", e.target.value)} /></div>
             <div><small>First Name</small><input value={activeEmployee.firstName} onChange={(e)=>updateActiveField("firstName", e.target.value)} /></div>
             <div><small>Last Name</small><input value={activeEmployee.lastName} onChange={(e)=>updateActiveField("lastName", e.target.value)} /></div>
-            <div><small>Phone{activeEmployee.phone ? <> · <PhoneLink phone={activeEmployee.phone}>📞 Call</PhoneLink> · <TextLink phone={activeEmployee.phone} employeeKey={activeEmployee.employeeKey} smsApp={basePath.startsWith("/lead")} /></> : null}</small><input value={activeEmployee.phone || ""} onChange={(e)=>updateActiveField("phone", e.target.value)} />
+            <div><small>Phone{activeEmployee.phone ? <> · <PhoneLink phone={activeEmployee.phone}>📞 Call</PhoneLink> · <TextLink phone={activeEmployee.phone} employeeKey={activeEmployee.employeeKey} /></> : null}</small><input value={activeEmployee.phone || ""} onChange={(e)=>updateActiveField("phone", e.target.value)} />
               {appliedDiff.phone && (
                 <button type="button" title="From their website application. Click to use it instead."
                   style={APPLIED_NOTE} onClick={() => updateActiveField("phone", appliedDiff.phone!)}>
@@ -401,7 +401,7 @@ export default function EmployeeProfile({
         </div>
 
         {/* ── Messages: every email, text and voicemail, newest first ── */}
-        {activeEmployee.employeeKey && <EmployeeMessages employeeKey={activeEmployee.employeeKey} readOnly={basePath.startsWith("/lead")} />}
+        {activeEmployee.employeeKey && <EmployeeMessages employeeKey={activeEmployee.employeeKey} />}
 
         {/* ── Job History summary ── */}
         {(() => {

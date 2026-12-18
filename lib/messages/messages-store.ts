@@ -2,12 +2,13 @@
  * lib/messages/messages-store.ts
  *
  * Client-side reads for the Messages screen and the New email window.
- * RLS: office roles (admin, coordinator, payroll) read conversations and the
- * message log. Sending goes through /api/messages/send.
+ * RLS: every AOS role (admin, coordinator, payroll, crew leader) reads
+ * conversations and the message log. Sending goes through /api/messages/send.
  */
 
 import { supabase } from "@/lib/supabase/client";
 import { accessToken } from "./templates-store";
+import type { BulkLogRow } from "./bulk";
 
 export type ThreadStatus = "open" | "needs_person" | "done";
 
@@ -28,6 +29,8 @@ export interface ThreadSummary {
   last_message_at: string;
   last_direction: "outbound" | "inbound" | null;
   last_snippet: string | null;
+  /** Set while the last message is a bulk crew message (shown under its bulk line). */
+  last_category: string | null;
 }
 
 export interface LogMessage {
@@ -55,7 +58,7 @@ export interface LogMessage {
 export type InboxFilter = "needs_person" | "open" | "done" | "all";
 
 const THREAD_COLS =
-  "id, channel, subject, employee_key, job_request_id, contact_email, contact_phone, contact_name, status, unread, last_message_at, last_direction, last_snippet";
+  "id, channel, subject, employee_key, job_request_id, contact_email, contact_phone, contact_name, status, unread, last_message_at, last_direction, last_snippet, last_category";
 
 export async function listThreads(
   filter: InboxFilter,
@@ -471,4 +474,78 @@ export async function loadPersonMessages(employeeKey: string, limit = 500): Prom
   q = ids.length ? q.or(`employee_key.eq.${employeeKey},thread_id.in.(${ids.join(",")})`) : q.eq("employee_key", employeeKey);
   const { data } = await q;
   return (data ?? []) as PersonMessage[];
+}
+
+// ── Bulk crew messages and a job's messages (John's review #8) ───────────
+
+const BULK_COLS = "id, job_request_id, category, batch_id, channel, employee_key, to_address, created_at, sent_by, status, delivery, delivery_note, thread_id";
+
+async function pageAll<T>(build: (from: number, to: number) => PromiseLike<{ data: unknown[] | null; error: { message: string } | null }>, max = 10000): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; from < max; from += 1000) {
+    const { data, error } = await build(from, from + 999);
+    if (error) break;
+    out.push(...((data ?? []) as T[]));
+    if ((data ?? []).length < 1000) break;
+  }
+  return out;
+}
+
+export interface BulkRow extends BulkLogRow {
+  delivery_note: string | null;
+  thread_id: string | null;
+}
+
+/** Bulk crew messages (every send has a batch), for one job or the last 120 days. */
+export async function listBulkRows(opts: { jobRequestId?: string | null; category?: string | null } = {}): Promise<BulkRow[]> {
+  const since = new Date(Date.now() - 120 * 86400000).toISOString();
+  return pageAll<BulkRow>((from, to) => {
+    let q = supabase.from("notification_log").select(BULK_COLS).eq("direction", "outbound").not("batch_id", "is", null);
+    if (opts.jobRequestId) q = q.eq("job_request_id", opts.jobRequestId);
+    else q = q.gte("created_at", since);
+    if (opts.category) q = q.eq("category", opts.category);
+    return q.order("created_at", { ascending: false }).range(from, to);
+  });
+}
+
+export interface JobMessage {
+  id: string;
+  direction: "outbound" | "inbound";
+  channel: string | null;
+  event_type: string | null;
+  category: string | null;
+  batch_id: string | null;
+  thread_id: string | null;
+  employee_key: string | null;
+  to_address: string | null;
+  from_address: string | null;
+  from_name: string | null;
+  subject: string | null;
+  body_snippet: string | null;
+  status: string | null;
+  delivery: string | null;
+  sent_by: string | null;
+  created_at: string;
+}
+
+/** Every text, email and voicemail AOS has on a job, newest first. */
+export async function loadJobMessages(jobRequestId: string): Promise<JobMessage[]> {
+  return pageAll<JobMessage>((from, to) =>
+    supabase
+      .from("notification_log")
+      .select("id, direction, channel, event_type, category, batch_id, thread_id, employee_key, to_address, from_address, from_name, subject, body_snippet, status, delivery, sent_by, created_at")
+      .eq("job_request_id", jobRequestId)
+      .order("created_at", { ascending: false })
+      .range(from, to));
+}
+
+/** Status of conversations (for "Needs a person"). */
+export async function threadStatuses(ids: string[]): Promise<Map<string, ThreadStatus>> {
+  const m = new Map<string, ThreadStatus>();
+  const uniq = [...new Set(ids.filter(Boolean))];
+  for (let i = 0; i < uniq.length; i += 200) {
+    const { data } = await supabase.from("message_threads").select("id, status").in("id", uniq.slice(i, i + 200));
+    for (const r of (data ?? []) as any[]) m.set(r.id, r.status);
+  }
+  return m;
 }

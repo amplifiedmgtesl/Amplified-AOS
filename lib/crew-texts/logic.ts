@@ -171,3 +171,184 @@ export function jobTimeZone(tz: string | null | undefined, state: string | null 
 export function isLeadPosition(name: string | null | undefined): boolean {
   return /\blead\b|\bhead\b/i.test(String(name ?? ""));
 }
+
+// ── Job page ready (John's review #6) ───────────────────────────────────
+
+export interface ReadyJob {
+  venue?: string | null;
+  venue_address?: string | null;
+  city?: string | null;
+}
+export interface ReadyDay {
+  event_date: string | null;
+  call_time?: string | null;
+  start_time?: string | null;
+}
+
+/**
+ * What the crew page still needs before booked-crew and evening-before texts
+ * can go: the venue name and address, and a time on every work day. A day's
+ * call time counts, else its start time (most jobs only set a start time).
+ * Empty list = ready. Crew Instructions and a lead are optional.
+ */
+export function jobPageMissing(job: ReadyJob | null | undefined, days: ReadyDay[]): string[] {
+  const out: string[] = [];
+  if (!String(job?.venue ?? "").trim()) out.push("the venue name");
+  if (!String(job?.venue_address ?? "").trim() || !String(job?.city ?? "").trim()) out.push("the venue address (street and city)");
+  const work = days.filter((d) => d.event_date);
+  if (!work.length) out.push("the work days");
+  const noTime = work.filter((d) => clockMinutes(d.call_time) == null && clockMinutes(d.start_time) == null);
+  if (noTime.length) out.push(`a call time on ${noTime.length === 1 ? "1 day" : `${noTime.length} days`}`);
+  return out;
+}
+
+/** "Add the venue name and a call time on 2 days." */
+export function missingSentence(missing: string[]): string {
+  if (!missing.length) return "";
+  const list = missing.length === 1 ? missing[0] : `${missing.slice(0, -1).join(", ")} and ${missing[missing.length - 1]}`;
+  return `Job page not ready: add ${list}.`;
+}
+
+// ── Message categories (John's review #8) ───────────────────────────────
+
+export type Category = "invite" | "booked" | "ppe" | "payroll_setup" | "day_before" | "pay";
+
+export const CATEGORY_LABEL: Record<Category, string> = {
+  invite: "Invite",
+  booked: "Booked",
+  ppe: "PPE",
+  payroll_setup: "Payroll setup",
+  day_before: "Evening-before",
+  pay: "Hours / Paid",
+};
+
+/** The category of a message from its event type (null = a conversation). */
+export function categoryFor(eventType: string | null | undefined): Category | null {
+  const e = String(eventType ?? "");
+  if (e === "invite" || e === "booked" || e === "ppe" || e === "payroll_setup" || e === "day_before") return e;
+  if (/^(hours|paid|pay)/.test(e)) return "pay";
+  return null;
+}
+
+// ── Evening-before replies (John's review #1) ───────────────────────────
+
+export interface ReplyRow {
+  employeeKey: string;
+  dayTextAt: string | null;
+  coming: string | null;
+}
+
+/**
+ * For one day: people who said they're not coming, and people who were sent
+ * the evening-before text and haven't replied. One count per person.
+ */
+export function dayReplyCounts(rows: ReplyRow[]): { notComing: number; noReply: number } {
+  const byPerson = new Map<string, ReplyRow[]>();
+  for (const r of rows) byPerson.set(r.employeeKey, [...(byPerson.get(r.employeeKey) ?? []), r]);
+  let notComing = 0;
+  let noReply = 0;
+  for (const list of byPerson.values()) {
+    if (list.some((r) => r.coming === "no")) notComing++;
+    else if (list.some((r) => r.dayTextAt) && !list.some((r) => r.coming === "yes")) noReply++;
+  }
+  return { notComing, noReply };
+}
+
+/** "1 not coming · 3 no reply" ("" when nothing to show). */
+export function replyCountLabel(c: { notComing: number; noReply: number }): string {
+  return [c.notComing ? `${c.notComing} not coming` : "", c.noReply ? `${c.noReply} no reply` : ""].filter(Boolean).join(" · ");
+}
+
+// ── Calendar (John's review #5) ─────────────────────────────────────────
+
+export interface CalEvent {
+  uid: string;
+  title: string;
+  start: Date;
+  end: Date;
+  location: string;
+  description: string;
+  url?: string;
+  /** "Fri 12/18", for a button. */
+  label?: string;
+}
+
+/** One work day's event: from arrival (or call / start) to its end time. */
+export function dayEventTimes(o: {
+  eventDate: string;
+  startMinutes: number;
+  endMinutes: number | null;
+  hours?: number | null;
+  tz: string;
+}): { start: Date; end: Date } {
+  const start = localToUtc(o.eventDate, o.startMinutes, o.tz);
+  let end: Date;
+  if (o.endMinutes != null) {
+    end = localToUtc(o.eventDate, o.endMinutes, o.tz);
+    if (end.getTime() <= start.getTime()) end = new Date(end.getTime() + 86400000); // overnight
+  } else {
+    end = new Date(start.getTime() + (o.hours && o.hours > 0 ? o.hours : 10) * 3600000);
+  }
+  return { start, end };
+}
+
+function icsStamp(d: Date): string {
+  return d.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+}
+
+function icsText(s: string): string {
+  return s.replace(/\\/g, "\\\\").replace(/;/g, "\\;").replace(/,/g, "\\,").replace(/\r?\n/g, "\\n");
+}
+
+/** Lines over 75 characters folded, as the calendar format asks. */
+function fold(line: string): string {
+  if (line.length <= 75) return line;
+  const parts = [line.slice(0, 75)];
+  for (let i = 75; i < line.length; i += 74) parts.push(" " + line.slice(i, i + 74));
+  return parts.join("\r\n");
+}
+
+/** A calendar file (.ics) Apple Calendar, Outlook and phones open. */
+export function icsCalendar(events: CalEvent[], now = new Date()): string {
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Amplified Event Services//AOS//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"];
+  for (const e of events) {
+    lines.push(
+      "BEGIN:VEVENT",
+      `UID:${e.uid}`,
+      `DTSTAMP:${icsStamp(now)}`,
+      `DTSTART:${icsStamp(e.start)}`,
+      `DTEND:${icsStamp(e.end)}`,
+      `SUMMARY:${icsText(e.title)}`,
+      ...(e.location ? [`LOCATION:${icsText(e.location)}`] : []),
+      ...(e.description ? [`DESCRIPTION:${icsText(e.description)}`] : []),
+      ...(e.url ? [`URL:${e.url}`] : []),
+      "END:VEVENT",
+    );
+  }
+  lines.push("END:VCALENDAR");
+  return lines.map(fold).join("\r\n") + "\r\n";
+}
+
+/** A Google Calendar "add event" link for one event. */
+export function googleCalendarUrl(e: CalEvent): string {
+  const q = new URLSearchParams({
+    action: "TEMPLATE",
+    text: e.title,
+    dates: `${icsStamp(e.start)}/${icsStamp(e.end)}`,
+    location: e.location,
+    details: e.description,
+  });
+  return `https://calendar.google.com/calendar/render?${q.toString()}`;
+}
+
+// ── People not in AOS (John's review #3) ────────────────────────────────
+
+/** Lower-case, letters and spaces only: for matching a typed name. */
+export function nameKey(s: string | null | undefined): string {
+  return String(s ?? "").toLowerCase().replace(/[^a-z ]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** A reasonable email address (one @, a dot after it). */
+export function looksLikeEmail(s: string | null | undefined): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s ?? "").trim());
+}

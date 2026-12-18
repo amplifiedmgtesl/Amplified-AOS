@@ -2,7 +2,7 @@
  * POST /api/messages/send — the New email window and "Reply" on the
  * Messages screen (PLAN.md §7b).
  *
- * Office roles only (admin, coordinator, payroll; who-can-email-whom is a
+ * Any AOS role (admin, coordinator, payroll, crew leader; who-can-email-whom is a
  * later setting, §11 #4). The browser sends each email already filled in
  * (the same preview the person checked); the server refuses any with a
  * bracket left, sends one email per person, and gives each its own

@@ -11,6 +11,7 @@ const nav = [
   ["/lead/jobs", "📨", "Jobs"],
   ["/lead/timekeeping", "⏱️", "Timekeeping"],
   ["/lead/employees", "👥", "Employees"],
+  ["/lead/messages", "💬", "Messages"],
 ] as const;
 
 // Matches the mobile breakpoint in globals.css. Below this the sidebar
@@ -103,7 +104,7 @@ export default function LeadLayout({ children }: { children: ReactNode }) {
           <Link
             key={href}
             href={href}
-            className={`nav-link${pathname === href ? " active" : ""}`}
+            className={`nav-link${pathname === href || pathname?.startsWith(href + "/") ? " active" : ""}`}
             onClick={() => setNavOpen(false)}
           >
             <span style={{ fontSize: 18, marginRight: 10 }}>{icon}</span>

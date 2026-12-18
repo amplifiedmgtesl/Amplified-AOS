@@ -8,6 +8,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { useAppPaths } from "@/lib/nav/paths";
 import { ContactLink, EmailLink, PhoneLink } from "@/components/shared/contact-link";
 import { formatPhone } from "@/lib/dialpad/events";
 import { smsSegments } from "@/lib/dialpad/sms";
@@ -58,6 +59,7 @@ function outcomeNote(m: LogMessage): string | null {
 }
 
 export default function MessageThread({ id }: { id: string }) {
+  const paths = useAppPaths();
   const [thread, setThread] = useState<ThreadSummary | null>(null);
   const [messages, setMessages] = useState<LogMessage[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -181,7 +183,7 @@ export default function MessageThread({ id }: { id: string }) {
     <div style={{ display: "grid", gap: 16 }}>
       <div className="card">
         <div className="action-row" style={{ alignItems: "baseline", gap: 10 }}>
-          <Link href="/messages" style={{ fontSize: 13 }}>← Messages</Link>
+          <Link href={paths.messages} style={{ fontSize: 13 }}>← Messages</Link>
           <h2 className="section-title" style={{ margin: 0, flex: 1 }}>{thread.subject || "(no subject)"}</h2>
           <span className="badge">{STATUS_LABEL[thread.status]}</span>
           {thread.status !== "done" ? (
@@ -193,14 +195,14 @@ export default function MessageThread({ id }: { id: string }) {
         <div style={{ marginTop: 8, fontSize: 14, display: "flex", gap: 18, flexWrap: "wrap" }}>
           <span>
             <span className="muted">With </span>
-            {person?.employee_key ? <Link href={`/employee-directory/${encodeURIComponent(person.employee_key)}`}>{who}</Link> : who}
+            {person?.employee_key ? <Link href={paths.employee(person.employee_key)}>{who}</Link> : who}
             {thread.contact_email && <span className="muted"> · <EmailLink email={thread.contact_email} /></span>}
             {thread.contact_phone && <span className="muted"> · <PhoneLink phone={formatPhone(thread.contact_phone)} /></span>}
           </span>
           {job && (
             <span>
               <span className="muted">Job </span>
-              <Link href={`/job-requests/${encodeURIComponent(job.id)}`}>{[job.job_no, job.event_name].filter(Boolean).join(" · ")}</Link>
+              <Link href={paths.job(job.id)}>{[job.job_no, job.event_name].filter(Boolean).join(" · ")}</Link>
             </span>
           )}
           <button className="secondary" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => setLinking((v) => !v)} title="Link this conversation to a person or job">
@@ -238,7 +240,7 @@ export default function MessageThread({ id }: { id: string }) {
         {thread.channel === "sms" && (
           <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
             Last 7 days
-            {thread.employee_key && <> · <Link href={`/employee-directory/${encodeURIComponent(thread.employee_key)}#messages`}>Full history</Link></>}
+            {thread.employee_key && <> · <Link href={paths.employee(thread.employee_key, "messages")}>Full history</Link></>}
           </div>
         )}
         {shown.length === 0 && <div className="muted">No messages yet.</div>}

@@ -37,6 +37,7 @@ import { EmployeePicker, LazyEmployeePicker, pushEmployeeIntoCache, type PickerE
 import { useUserRole } from "@/lib/auth/use-user-role";
 import { canUseTimeclock, openTimeclock } from "@/lib/timeclock/open";
 import { appendJobAuditLine } from "@/lib/jobs/job-notes-log";
+import { useDayReplies } from "@/lib/crew-texts/replies-client";
 
 // Picker selection — always anchored on job_requests ("job:<jobId>").
 // The pre-rewrite "legacy:<jobSheetId>" mode was retired 2026-06-11 after the
@@ -502,6 +503,8 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
     () => (pickerKind === "job" ? jobRequests.find((j) => j.id === pickerKey) || null : null),
     [picker, jobRequests],
   );
+  // Evening-before answers: not coming / no reply marks and day counts.
+  const replies = useDayReplies(currentJob?.id, refreshKey);
   const headerTitle = currentJob
     ? `${currentJob.jobNo ? currentJob.jobNo + " — " : ""}${currentJob.eventName || ""} — ${currentJob.client || ""}`.replace(/ — $/, "")
     : "No job selected";
@@ -1889,6 +1892,11 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                               {statusMix.submitted ? `· ${statusMix.submitted} pending ` : ""}
                               {statusMix.rejected ? `· ${statusMix.rejected} rejected ` : ""}
                             </span>
+                            {day !== "no-date" && replies.label(day) && (
+                              <span style={{ fontSize: 12, fontWeight: 700, padding: "2px 8px", background: "#fff", color: "#b91c1c", borderRadius: 8 }} title="Answers to the evening-before text">
+                                {replies.label(day)}
+                              </span>
+                            )}
                             <span style={{ marginLeft: "auto", display: "flex", gap: 6, position: "sticky", right: 10 }}>
                               {prevDayKey && prevDayKey !== "no-date" && day !== "no-date" && (
                                 <button
@@ -2106,6 +2114,13 @@ export default function Timekeeping({ hideBillAlways: hideBillAlwaysProp = false
                                 {!main.employeeKey ? <div className="unlinked-hint">⚠ Link an employee to enable this row</div> : null}
                               </div>
                             )}
+                            {(() => {
+                              const mark = replies.mark(main.workDate, main.employeeKey);
+                              if (!mark) return null;
+                              return mark === "no"
+                                ? <span className="hide-print" style={{ fontSize: 11, fontWeight: 700, color: "#b91c1c" }} title="Answered NO to the evening-before text">✗ not coming</span>
+                                : <span className="hide-print" style={{ fontSize: 11, fontWeight: 600, color: "#b45309" }} title="No answer to the evening-before text yet">no reply</span>;
+                            })()}
                             <span className="print-time print-name">{name}</span>
                             <span className="print-time print-date">{main.workDate || ""}</span>
                             <div className="hide-print name-actions">

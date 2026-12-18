@@ -47,7 +47,7 @@ export const FILL_INS: { group: string; names: string[] }[] = [
   { group: "Pay", names: ["pay date", "total hours"] },
   { group: "Company", names: ["company name", "company phone", "company email", "company website"] },
   { group: "Sender", names: ["sender name"] },
-  { group: "Crew texts", names: ["job link", "ppe link", "arrival", "lead", "lead phone", "city"] },
+  { group: "Crew texts", names: ["job link", "ppe link", "arrival", "lead", "lead phone", "city", "invite text", "calendar link", "payroll setup", "crew instructions", "job email"] },
   { group: "List", names: ["items"] },
 ];
 

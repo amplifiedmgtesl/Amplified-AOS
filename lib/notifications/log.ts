@@ -39,6 +39,10 @@ export interface LogRow {
   in_reply_to?: string | null;
   redirected_to?: string | null;
   withheld_cc?: string | null;
+  /** Crew messages (20261218a): invite, booked, ppe, payroll_setup, day_before, pay; null = a conversation. */
+  category?: string | null;
+  /** One bulk send: every message of it shares this id. */
+  batch_id?: string | null;
 }
 
 function newId(): string {

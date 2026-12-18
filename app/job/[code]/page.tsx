@@ -2,12 +2,15 @@
  * /job/<code> — the shared job page crew get in their "You're booked" text.
  * Public: the random code is the key. Same page for everyone on the job, so
  * nothing personal and no pay. Event, venue (map link), days and start times,
- * the job's Instructions, the lead's name and phone, and the PPE list.
+ * Add to calendar, the job's Crew Instructions, the lead's name and phone,
+ * the PPE list, and Text us / Email us (both land in AOS Messages).
  */
 
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { currentPpe, loadJobContext, personName } from "@/lib/crew-texts/server";
+import { crewSmsNumber, currentPpe, jobEmailAddress, loadJobContext, personName } from "@/lib/crew-texts/server";
+import { jobCalendarEvents } from "@/lib/crew-texts/calendar";
+import { googleCalendarUrl } from "@/lib/crew-texts/logic";
 import { supabaseAdmin } from "@/lib/supabase/admin";
 import { formatPhone } from "@/lib/dialpad/events";
 import { clockLabel, clockMinutes, isLeadPosition } from "@/lib/crew-texts/logic";
@@ -18,6 +21,8 @@ export const metadata: Metadata = { title: "AES job details", robots: { index: f
 
 const box: React.CSSProperties = { background: "#fff", border: "1px solid #e5e7eb", borderRadius: 12, padding: 16, marginBottom: 12 };
 const h2: React.CSSProperties = { fontSize: 13, textTransform: "uppercase", letterSpacing: 0.5, color: "#6b7280", margin: "0 0 8px" };
+const btn: React.CSSProperties = { display: "inline-block", padding: "10px 14px", borderRadius: 10, background: "#2563eb", color: "#fff", textDecoration: "none", fontWeight: 600, fontSize: 15 };
+const btn2: React.CSSProperties = { ...btn, background: "#fff", color: "#1d4ed8", border: "1px solid #bfdbfe" };
 
 export default async function JobPage({ params }: { params: Promise<{ code: string }> }) {
   const { code } = await params;
@@ -29,6 +34,10 @@ export default async function JobPage({ params }: { params: Promise<{ code: stri
   if (!ctx) notFound();
   const j = ctx.job;
   const ppe = await currentPpe();
+  const events = jobCalendarEvents(ctx);
+  const sms = crewSmsNumber();
+  const smsLabel = formatPhone(sms);
+  const jobEmail = jobEmailAddress(code);
 
   const street = [j.venue_address, j.venue_address_2].filter(Boolean).join(", ");
   const cityLine = [j.city, [j.state, j.venue_zip].filter(Boolean).join(" ")].filter(Boolean).join(", ") || j.city_state || "";
@@ -77,11 +86,25 @@ export default async function JobPage({ params }: { params: Promise<{ code: stri
           );
         })}
         <div style={{ fontSize: 13, color: "#6b7280", marginTop: 6 }}>Your own arrival time is in your evening-before text.</div>
+        {events.length > 0 && (
+          <div style={{ marginTop: 12, display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+            <a href={`/job/${code}/calendar`} style={btn}>📅 Add to calendar</a>
+            {events.length === 1 ? (
+              <a href={googleCalendarUrl(events[0])} target="_blank" rel="noreferrer" style={btn2}>Google Calendar</a>
+            ) : (
+              events.map((e) => (
+                <a key={e.uid} href={googleCalendarUrl(e)} target="_blank" rel="noreferrer" style={{ ...btn2, padding: "8px 10px", fontSize: 13 }}>
+                  Google: {e.label}
+                </a>
+              ))
+            )}
+          </div>
+        )}
       </section>
 
       {j.crew_instructions?.trim() && (
         <section style={box}>
-          <h2 style={h2}>Instructions</h2>
+          <h2 style={h2}>Crew Instructions</h2>
           <div style={{ whiteSpace: "pre-wrap" }}>{j.crew_instructions}</div>
         </section>
       )}
@@ -108,9 +131,16 @@ export default async function JobPage({ params }: { params: Promise<{ code: stri
         </section>
       )}
 
-      <div style={{ fontSize: 13, color: "#6b7280", textAlign: "center", marginTop: 20 }}>
-        Questions? Reply to our text.
-      </div>
+      <section style={box}>
+        <h2 style={h2}>Questions?</h2>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+          <a href={`sms:+1${sms}?&body=${encodeURIComponent(`Question about ${j.event_name || "the job"}: `)}`} style={btn}>💬 Text us</a>
+          <a href={`mailto:${jobEmail}?subject=${encodeURIComponent(`Question: ${j.event_name || "job"}`)}`} style={btn2}>✉️ Email us</a>
+        </div>
+        <div style={{ fontSize: 13, color: "#6b7280", marginTop: 8 }}>
+          Text {smsLabel} · Email <a href={`mailto:${jobEmail}`}>{jobEmail}</a>
+        </div>
+      </section>
     </main>
   );
 }

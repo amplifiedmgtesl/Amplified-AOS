@@ -268,28 +268,43 @@ This tab checks the job automatically and lists anything that needs fixing. See 
 - Only the AOS day tabs are read. Any other tab in the file is left alone, and so is any day whose tab was deleted.
 - Rows that couldn't be loaded come back in a refreshed file, with the reason in the **Status** column.
 
-## Invites & Texts: texting the crew {#crew-texts}
+## Crew messages: invites, booking and the evening-before text {#crew-texts}
 
-The job's **Invites & Texts** tab (admins and coordinators) texts crew from the Crew number. Replies come back to **Messages** and onto this tab.
+Anyone with an AOS login can use these. Texts go from the Crew number, emails from jobs@amplified-aos.com, and replies come back to **Messages**.
 
-**Crew page.** **Make job page link** makes the job's own page, the same link for everyone on the job: event, venue with a map link, days and start times, the **Instructions** box, the lead's name and phone, and the PPE list. Nothing personal and no pay is on it. Type parking, where to meet and anything else for this job in **Instructions** and click **Save instructions**.
+**Crew page.** Every job has its own page for the crew, shown under the venue on the job: event, venue with a map link, days and times, **Add to calendar**, the lead's name and phone, **Crew Instructions** and the PPE list, with **Text us** and **Email us** buttons. Nothing personal and no pay is on it. Click the blue link to see it, or **Copy** to paste it. Type parking, where to meet, security or any extra PPE for this job in **Crew Instructions** and click **Save Crew Instructions**.
 
-**Booked crew** lists everyone on Assigned Crew:
-- **Text booked crew** texts everyone not yet texted: "You're booked" with the job page link. People who haven't acknowledged the current PPE list also get their own PPE link, and people with no Paychex ID get the payroll setup text.
-- **PPE** shows ✓ once they've read the list and tapped "I've read this" on their PPE page.
-- Each day shows the **evening-before** text: **texted**, **✓ coming** (they replied YES) or **✗ not coming**. Assigned Crew shows the same under Reminder Sent.
-- The evening-before text goes by itself 12 hours before each person's arrival, between 8 AM and 9 PM job time. Their arrival is their planned In time, else the day's call time, else its start. **Send now** on a day sends it right away to everyone that day who hasn't had it.
+The page must be **ready** before the booked and evening-before messages can go: a venue name, a street address and city, and a time on every work day (call time, else start time). Until then those buttons are grey; hover to see what's missing. Invites don't need it.
 
-**Invites** asks people if they can work:
+**Email us** goes to the job's own address (job-xxxxxx@amplified-aos.com), so the email lands in Messages already linked to the job.
+
+### Invites {#invites}
+
+The **Invites** tab asks people if they can work:
 1. Click **Invite people**. **Find people nearby** lists active people with a mobile number within the miles you set of the venue zip; untick anyone you don't want. Add anyone else by name.
-2. Edit the **Invite text** (type the rate in) and click **Send to …**. The count shows the characters, texts and rough cost.
-3. Answers fill in as people reply. A reply that starts with YES or NO is sorted for you, and the rest ("Yes, only Thursday") shows under **Their reply**. Anything else is **Read it**. Change an answer by hand any time (it shows "by hand") and type what matters in **Notes**.
-4. **Book** on a Yes or Read it row: pick the position and days, then **Add to crew**. They're added to Assigned Crew as Confirmed.
-5. **Re-send to no replies** sends the invite again only to people who haven't answered.
+2. **Add someone new** for someone not in AOS: type their name and a mobile number and/or email, and click **Add**. AOS checks for them first (by email, mobile and name). If it finds someone, pick **Use this person**; if not, they're added as **not in AOS**.
+3. Edit the **Invite text** (type the rate in) and click **Send to …**. Anyone with a mobile number gets a text, and anyone with an email also gets it by email. People with only an email get just the email.
+4. Answers fill in as people reply, by text or email. A reply that starts with YES or NO is sorted for you, and the rest ("Yes, only Thursday") shows under **Their reply**. Anything else is **Read it**. Change an answer by hand any time (it shows "by hand") and type what matters in **Notes**.
+5. Someone **not in AOS** needs **Add to Employee Directory** before they can be booked. It makes their employee record (or links the one that's already there) and moves their texts and emails onto it.
+6. **Book** on a Yes or Read it row: pick the position and days, then **Add to crew**. They're added to Assigned Crew as Confirmed.
+7. **Re-send to no replies** sends the invite again only to people who haven't answered.
 
-Clicking a name opens their page, with every text to and from them under **Messages**.
+### Booked crew {#booked-crew}
 
-On the dev (preview) system every text goes to the test number instead of the crew.
+**Crew messages**, under the crew on **Assigned Crew**:
+- **Text booked crew** sends everyone not yet sent a short **You're booked** text with the crew page link, and a **You're booked email** with their own days and arrival times, a calendar link for their days, the crew page link, Crew Instructions, the PPE link if they haven't acknowledged the list, and the payroll setup steps if they're not in Paychex. The PPE and payroll setup texts still go too.
+- **PPE** shows ✓ once they've tapped "I've read this" on their PPE page. **Payroll** shows ✓ once they have a Paychex ID.
+- Each day shows the **evening-before** text: **✓ coming** (they replied YES), **✗ not coming**, or **no reply**.
+- The evening-before text goes by itself 12 hours before each person's arrival, between 8 AM and 9 PM job time. Their arrival is their planned In time, else the day's call time, else its start. **Send now** on a day sends it right away to everyone that day who hasn't had it.
+- **Not coming** and **no reply** also show by the name in **Timekeeping**, with a count in the day header, and in the job's **Health Check**.
+
+### The job's Messages tab {#job-messages}
+
+Every text, email and voicemail on the job. Each kind of bulk send (Invites, Booked, PPE, Payroll setup, Evening-before) is **one line** ("2 sends · 145 people"). Click it to see each send, who it went to and whether it arrived; there's no Reply on a bulk line. Replies and conversations are a line each; click one to read and answer it.
+
+Narrow it with **In and out / Incoming / Outgoing**, the type (Text, Email, Voicemail), the category, **Needs a person**, and **Search by name**. **✉️ New email** and **💬 New text** start a message to the job's crew.
+
+On the dev (preview) system every text goes to the test number and every email to you, and only the first of a group is delivered.
 
 ## Printing the job paperwork {#printing}
 
@@ -335,6 +350,8 @@ On the dev (preview) system every text goes to the test number instead of the cr
 2. Click **Add Crew from Job**. Everyone on the job's Assigned Crew is brought in, one entry per person per day. Their times start **blank**.
 3. Using the sign-in sheet, enter each person's real **In** and **Out** on line 1. If they came back after a break, enter their second In and Out on line 2.
 4. If someone worked who wasn't on the plan, click **+ Add Crew Member** and add them.
+
+After the evening-before text goes out, **✗ not coming** (red) or **no reply** (amber) shows by the person's name for that day, and the day header shows the count, such as "1 not coming · 3 no reply". Nothing shows for YES.
 
 **Meal.** Choose **0** or **60**. A meal of 30 minutes or less is paid, so leave it at **0**; choose **60** only for a 1-hour unpaid break.
 
@@ -532,7 +549,7 @@ Anything less certain is never linked automatically. It's shown for a person to 
 
 ## Messages: email from AOS {#messages}
 
-**Messages** holds every email AOS sends from **jobs@amplified-aos.com** and every answer that comes back. Each conversation is one person, linked to their employee record and the job when AOS knows them.
+**Messages** holds every email AOS sends from **jobs@amplified-aos.com**, every text from the Crew number, and every answer and voicemail that comes back. Anyone with an AOS login can see it, crew leaders included. Each conversation is one person, linked to their employee record and the job when AOS knows them.
 
 - **Needs a person:** mail that came in and nobody has answered yet. Start here.
 - **Waiting on them:** emails sent from AOS. A reply moves the conversation back to Needs a person.
@@ -558,6 +575,8 @@ AOS hides Social Security numbers and bank or card numbers in emails it receives
 - **Each voicemail** is its own item, with the transcript and **▶ Play voicemail** (no Dialpad login needed). Voicemails have no Reply; call them back by clicking the number.
 
 Every email, text and voicemail with a person is listed, newest first, under **Messages** on their employee page.
+
+**Bulk sends.** Invites, You're booked, PPE, payroll setup and evening-before messages show as one 📣 line per kind per job under **Waiting on them** and **All**, not a line per person. A new send of the same kind joins its line and moves it to the top. Click the line to see each send, who it went to and whether it arrived. There's no Reply there; when someone answers, their conversation shows on its own.
 
 ### New email {#new-email}
 
@@ -605,6 +624,8 @@ Each problem says what's wrong, what it affects (**Downstream**) and, where poss
 | **[n] assigned crew members have no shift** | Warning | The job has more than one shift and someone isn't on one. Their Timekeeping rows stay locked until a shift is set. |
 | **[n] assigned crew not yet confirmed** | Info | The job is within two days and some crew haven't confirmed. Check they're coming, then tick Confirmed. |
 | **[n] timesheet entries aren't on Assigned Crew** | Info | Someone worked who wasn't planned, usually a walk-up added on site. Nothing to do unless it's a mistake. |
+| **[day]: [n] not coming · [n] no reply** | Warning if anyone said no, otherwise Info | Answers to the evening-before text. Call or replace them. Names are marked on Assigned Crew and in Timekeeping. |
+| **Crew page not ready** | Warning | Crew are booked but the job is missing its venue, address or a day's time, so You're booked and evening-before messages won't go. |
 
 ### Recording time
 

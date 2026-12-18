@@ -12,6 +12,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { useAppPaths } from "@/lib/nav/paths";
 import { useSearchParams } from "next/navigation";
 import { fillTemplate, type FillResult } from "@/lib/messages/fill";
 import { buildValues, type CompanyRow, type ShiftRow } from "@/lib/messages/values";
@@ -67,6 +68,7 @@ function nextFriday(): string {
 }
 
 export default function MessageCompose() {
+  const paths = useAppPaths();
   const params = useSearchParams();
   // Email or Text. Pay emails (?run=) are email only.
   const [mode, setMode] = useState<"email" | "sms">(params.get("mode") === "text" && !params.get("run") ? "sms" : "email");
@@ -344,7 +346,7 @@ export default function MessageCompose() {
               <button className={isText ? undefined : "secondary"} onClick={() => switchMode("sms")}>💬 Text</button>
             </span>
           )}
-          <Link href="/messages" className="secondary" style={{ fontSize: 13 }}>Back to Messages</Link>
+          <Link href={paths.messages} className="secondary" style={{ fontSize: 13 }}>Back to Messages</Link>
         </div>
 
         {runId && (
@@ -515,7 +517,7 @@ export default function MessageCompose() {
         )}
         {outcome?.ok && (
           <div style={{ marginTop: 8, fontSize: 13 }}>
-            <Link href="/messages?view=open">See it in Messages</Link>
+            <Link href={`${paths.messages}?view=open`}>See it in Messages</Link>
           </div>
         )}
       </div>

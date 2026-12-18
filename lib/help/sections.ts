@@ -28,7 +28,8 @@ const ROUTES: [RegExp, string][] = [
 const JOB_TABS: Record<string, string> = {
   daily: "requirements",
   crew: "crew",
-  texts: "crew-texts",
+  invites: "invites",
+  messages: "job-messages",
   shifts: "shifts",
   attachments: "attachments",
   health: "health",

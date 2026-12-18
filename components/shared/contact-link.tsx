@@ -10,6 +10,7 @@
  */
 
 import { useRouter } from "next/navigation";
+import { useAppPaths } from "@/lib/nav/paths";
 
 export function PhoneLink({ phone, children }: { phone: string | null | undefined; children?: React.ReactNode }) {
   const p = (phone ?? "").trim();
@@ -25,11 +26,12 @@ export function PhoneLink({ phone, children }: { phone: string | null | undefine
 
 export function EmailLink({ email, children }: { email: string | null | undefined; children?: React.ReactNode }) {
   const router = useRouter();
+  const paths = useAppPaths();
   const a = (email ?? "").trim();
   if (!a) return <>{children ?? null}</>;
   return (
     <a
-      href="/messages/new"
+      href={paths.newMessage()}
       title={`Email ${a} from jobs@amplified-aos.com`}
       onClick={(e) => {
         e.preventDefault();
@@ -37,7 +39,7 @@ export function EmailLink({ email, children }: { email: string | null | undefine
         try {
           sessionStorage.setItem("aos.compose.prefill", JSON.stringify({ to: a }));
         } catch { /* storage unavailable: New email opens empty */ }
-        router.push("/messages/new");
+        router.push(paths.newMessage());
       }}
     >
       {children ?? a}
@@ -66,6 +68,7 @@ export function ContactLink({ value }: { value: string | null | undefined }) {
  */
 export function TextLink({ phone, employeeKey, smsApp, children }: { phone: string | null | undefined; employeeKey?: string | null; smsApp?: boolean; children?: React.ReactNode }) {
   const router = useRouter();
+  const paths = useAppPaths();
   const p = (phone ?? "").trim();
   const digits = p.replace(/\D/g, "").slice(-10);
   if (digits.length !== 10) return null;
@@ -74,14 +77,14 @@ export function TextLink({ phone, employeeKey, smsApp, children }: { phone: stri
   }
   return (
     <a
-      href="/messages/new?mode=text"
+      href={paths.newMessage("mode=text")}
       title={`Text ${p} from the Crew number`}
       onClick={(e) => {
         e.preventDefault();
         e.stopPropagation();
-        if (employeeKey) { router.push(`/messages/new?mode=text&employee=${encodeURIComponent(employeeKey)}`); return; }
+        if (employeeKey) { router.push(paths.newMessage(`mode=text&employee=${encodeURIComponent(employeeKey)}`)); return; }
         try { sessionStorage.setItem("aos.compose.prefill", JSON.stringify({ to: digits })); } catch { /* opens empty */ }
-        router.push("/messages/new?mode=text");
+        router.push(paths.newMessage("mode=text"));
       }}
     >
       {children ?? "💬 Text"}

@@ -4,9 +4,11 @@
  *
  * 1. Check Resend's signature (RESEND_WEBHOOK_SECRET). No secret → refuse.
  * 2. Fetch the email itself (the webhook carries only who/subject).
- * 3. Find its conversation: a reply-<token>@ address → that thread. Else
- *    the sender's address → the employee, in a new thread. Else a new
- *    thread with an unknown sender.
+ * 3. Find its conversation: a reply-<token>@ address → that thread. A
+ *    job's own address (job-<code>@, the job page's "Email us") → a thread on
+ *    that job. Else the sender's address → the employee, in a new thread.
+ *    Else a new thread with an unknown sender.
+ *    A reply to an invite or evening-before email records the answer.
  * 4. Hide SSNs and bank/card numbers, then log it (direction inbound) and
  *    put the conversation on the "needs a person" list. Out-of-office and
  *    bounce mail is kept but doesn't.
@@ -30,6 +32,7 @@ import {
   baseSubject,
   displayName,
   domainOf,
+  findJobCode,
   findReplyToken,
   htmlToText,
   isAutoReply,
@@ -37,6 +40,7 @@ import {
   snippet,
 } from "@/lib/messages/threads";
 import { createThread, employeeKeyForEmail, threadByToken, touchThread } from "@/lib/messages/threads-server";
+import { applyEmailReply } from "@/lib/crew-texts/actions";
 
 export const dynamic = "force-dynamic";
 
@@ -122,9 +126,16 @@ export async function POST(req: NextRequest) {
 
   if (!thread && !fromUs) {
     const employeeKey = await employeeKeyForEmail(from);
+    const jobCode = findJobCode(allTo, ourDomain);
+    let jobRequestId: string | null = null;
+    if (jobCode) {
+      const { data: j } = await supabaseAdmin.from("job_requests").select("id").eq("share_code", jobCode).limit(1);
+      jobRequestId = ((j ?? [])[0] as any)?.id ?? null;
+    }
     thread = await createThread({
       subject: baseSubject(subject) || "(no subject)",
       employeeKey,
+      jobRequestId,
       contactEmail: from || null,
       contactName: fromName || null,
       status: auto ? "open" : "needs_person",
@@ -165,11 +176,27 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Couldn't save the email" }, { status: 500 });
   }
 
+  // An answer to an invite or evening-before email: record it. A plain YES /
+  // NO is handled; anything more still needs a person to read it.
+  let handled = false;
+  if (thread && !auto) {
+    try {
+      const r = await applyEmailReply(thread.id, thread.employee_key ?? null, text);
+      handled = r.kind !== null && r.answer !== "read" && !r.more;
+      if (r.kind) {
+        await supabaseAdmin.from("notification_log").update({ category: r.kind === "invite" ? "invite" : "day_before" })
+          .eq("direction", "inbound").eq("provider_message_id", emailId);
+      }
+    } catch (e: any) {
+      console.error("[messages:inbound] reply matching failed:", e?.message ?? e);
+    }
+  }
+
   if (thread) {
     await touchThread(thread.id, {
       direction: "inbound",
       text,
-      ...(auto ? {} : { status: "needs_person" as const, unread: true }),
+      ...(auto ? {} : handled ? { unread: true } : { status: "needs_person" as const, unread: true }),
     });
   }
   return NextResponse.json({ ok: true, threadId: thread?.id ?? null });

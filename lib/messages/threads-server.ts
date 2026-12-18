@@ -24,6 +24,7 @@ export interface ThreadRow {
   last_message_at: string;
   last_direction: "outbound" | "inbound" | null;
   last_snippet: string | null;
+  last_category?: string | null;
 }
 
 function newThreadId(): string {
@@ -95,11 +96,14 @@ export async function employeeKeyForEmail(email: string | null | undefined): Pro
 /** After a message in or out: move the thread to the top and set its state. */
 export async function touchThread(
   id: string,
-  change: { direction: "outbound" | "inbound"; text: string; status?: ThreadRow["status"]; unread?: boolean; by?: string | null },
+  change: { direction: "outbound" | "inbound"; text: string; status?: ThreadRow["status"]; unread?: boolean; by?: string | null; category?: string | null },
 ): Promise<void> {
   const patch: Record<string, unknown> = {
     last_message_at: new Date().toISOString(),
     last_direction: change.direction,
+    // A bulk crew message (invite, booked...) shows under its bulk line in
+    // Messages until the person answers; anything else is a conversation.
+    last_category: change.direction === "outbound" ? change.category ?? null : null,
     last_snippet: snippet(change.direction === "inbound" ? newPartOfReply(change.text) : change.text),
   };
   if (change.status) patch.status = change.status;
@@ -136,6 +140,6 @@ export async function officeUserFromToken(token: string | null | undefined): Pro
   if (error || !user?.email) return null;
   const { data: profile } = await supabaseAdmin.from("profiles").select("role, full_name").eq("id", user.id).single();
   const role = (profile?.role as string) ?? "";
-  if (!["admin", "coordinator", "payroll"].includes(role)) return null;
+  if (!["admin", "coordinator", "payroll", "crew_leader"].includes(role)) return null;
   return { id: user.id, email: user.email, role, name: (profile?.full_name as string) ?? "" };
 }

@@ -125,3 +125,33 @@ The test job is **TEST Crew Texting** on dev, Fri 12/18 and Sat 12/19, with you 
     - `NOTIFICATIONS_ENABLED=true`
     - 10DLC approval
     - the 220 number ported into the Crew department
+
+## 12/18: John's review changes (built unattended)
+
+Decisions are in John's review notes from 12/18. These are the judgement calls I made while building them:
+
+1. **Booked-crew columns.** You're booked, PPE, Payroll and the day answers are in a "Crew messages" table under the crew list on Assigned Crew, along with Text booked crew and Send now. I didn't add them as columns inside the crew grid itself: that grid is large, and changing it risked breaking crew planning.
+2. **Ready check accepts a start time.** "A call time on every work day" is met by the day's call time, else its start time. On prod since 9/1, only 17 of 224 days have a call time, while 190 have a start time. Requiring a call time would block almost every job.
+3. **The ready check also gates the hourly timer.** A job that isn't ready gets no evening-before texts at all, and its Health Check says "Crew page not ready".
+4. **Text us** uses the Crew number, which today is the main line (740-267-5936) until 220-239-8755 is ported. The `CREW_SMS_NUMBER` setting overrides it.
+5. **Personal calendar link:** `/job/<code>/calendar?p=<their PPE code>`. It reuses the person's existing PPE code, so there are no new codes to keep.
+6. **Google Calendar** takes one event per link, so a multi-day job page shows one Google button per day. The .ics file holds all the days.
+7. **Invite emails:**
+   - The new template `email_invite` uses the invite text as typed, minus the "AES:" prefix and the STOP line.
+   - Each person gets their own email conversation per job, which is reused for later sends.
+   - An email reply answers the latest invite or evening-before message in that conversation from the last 14 days. Texts use 7 days.
+8. **You're booked email:** new template `email_booked`. Their days come from Assigned Crew, with their own planned In time as the arrival. A booked email that went counts as "booked" even if the text didn't (for example, no mobile number).
+9. **People not in AOS:**
+   - Their text replies match by phone number.
+   - On the test system every reply comes from the test number, so a test invitee only matches if their phone is the test number.
+   - **Add to Employee Directory:**
+     - It checks again for a match by email or phone and links to the match if one exists.
+     - Otherwise it creates `emp-…` with source "invite".
+     - It moves their earlier texts and emails onto the new record.
+10. **Bulk lines in Messages:**
+    - They show under **Waiting on them** and **All**, not under Needs a person. They're grouped from the last 120 days.
+    - A person's conversation is hidden while its last message is a bulk one; it comes back when they answer.
+    - Pay emails (hours and paid) aren't sent with a job or a send id, so they stay individual lines. On a job's Messages tab they show under the category Hours / Paid.
+11. **Job email address `job-<code>@amplified-aos.com`:** the inbound handler routes it to a new conversation on the job. This needs Resend to accept every address at the domain. **To check:** that mail to a made-up address arrives on dev.
+12. **Payroll** can't edit Crew Instructions on the job page, because payroll can't edit job details there anyway. Payroll can use Invites and Messages in full.
+13. **Migration 20261218a** gained the two email templates (they insert only if missing). It's applied to dev. Prod needs 20261217a and then 20261218a.

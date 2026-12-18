@@ -31,6 +31,9 @@ export interface SendSmsInput {
   /** What the text is about, for matching the reply (e.g. job_invite / inv-…, job_day / jrd-…). */
   entityType?: string | null;
   entityId?: string | null;
+  /** Crew message kind (invite, booked, ...) and the bulk send it's part of. */
+  category?: string | null;
+  batchId?: string | null;
   /** Test system only: one of many in a send; only the first is delivered. */
   testBulkSkip?: boolean;
 }
@@ -65,6 +68,8 @@ export async function sendSms(raw: SendSmsInput): Promise<SendEmailResult> {
     body: input.text,
     redirected_to: route.redirectedTo ? formatPhone(route.redirectedTo) : null,
     thread_id: input.threadId ?? null,
+    category: input.category ?? null,
+    batch_id: input.batchId ?? null,
   };
   const result = (status: SendEmailResult["status"], logId: string | null, extra: Partial<SendEmailResult> = {}): SendEmailResult => ({
     status,

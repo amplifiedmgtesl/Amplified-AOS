@@ -41,6 +41,12 @@ export interface SendEmailInput {
   replyToken?: string | null;
   /** When answering an email: its Message-ID, for In-Reply-To / References. */
   inReplyTo?: string | null;
+  /** What it's about (e.g. job_invite / inv-…), for matching a reply. */
+  entityType?: string | null;
+  entityId?: string | null;
+  /** Crew message kind (invite, booked, ...) and the bulk send it's part of. */
+  category?: string | null;
+  batchId?: string | null;
   /**
    * Test system only: this email is one of many in a single send. Only the
    * first is delivered (to the sender); the rest are logged as skipped, so
@@ -70,8 +76,8 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
   const base: LogRow = {
     event_type: input.eventType,
     channel: "email",
-    entity_type: null,
-    entity_id: null,
+    entity_type: input.entityType ?? null,
+    entity_id: input.entityId ?? null,
     to_address: input.to,
     cc: route.cc.length ? route.cc.join(", ") : null,
     subject: input.subject,
@@ -95,6 +101,8 @@ export async function sendEmail(input: SendEmailInput): Promise<SendEmailResult>
     withheld_cc: route.withheldCc.length ? route.withheldCc.join(", ") : null,
     thread_id: input.threadId ?? null,
     in_reply_to: input.inReplyTo ?? null,
+    category: input.category ?? null,
+    batch_id: input.batchId ?? null,
   };
 
   // Last line of defence: never send an email with a bracket left in it.

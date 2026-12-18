@@ -2,9 +2,8 @@
  * GET /api/messages/person?employee=<key> — a person's message history for
  * the crew-leader screen (read only).
  *
- * Crew leaders see texts and voicemails only. Email is left out: pay notices
- * and Paychex email go by email, and crew leaders must not see one person's
- * pay. Office roles see everything (their page reads directly).
+ * Every AOS role sees texts, voicemails and emails (John, 2026-12-18:
+ * nothing in Messages is confidential). Office roles' page reads directly.
  */
 
 import { NextRequest, NextResponse } from "next/server";
@@ -26,7 +25,7 @@ export async function GET(req: NextRequest) {
   let q = supabaseAdmin
     .from("notification_log")
     .select("id, channel, direction, subject, body, body_snippet, thread_id, created_at, event_type")
-    .in("channel", role === "crew_leader" ? ["sms", "voice"] : ["sms", "voice", "email"])
+    .in("channel", ["sms", "voice", "email"])
     .order("created_at", { ascending: false })
     .limit(500);
   q = ids.length ? q.or(`employee_key.eq.${key},thread_id.in.(${ids.join(",")})`) : q.eq("employee_key", key);
