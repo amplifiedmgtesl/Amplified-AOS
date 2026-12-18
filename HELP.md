@@ -300,7 +300,7 @@ The **Invites** tab asks people if they can work:
 On the job's **Messages** tab:
 - **Text booked crew** sends everyone not yet sent a short **You're booked** text with the crew page link, and a **You're booked email** with their own days and arrival times, a calendar link for their days, the crew page link, Crew Instructions, the PPE link if they haven't acknowledged the list, and the payroll setup steps if they're not in Paychex. The PPE and payroll setup texts still go too.
 - Who's had what shows on **Assigned Crew**: the **Evening before** column, and **not told yet**, **no PPE ack** and **no Payroll ID** under the name.
-- The evening-before text goes by itself 12 hours before each person's arrival, only between 8 AM and 9 PM job time. When 12 hours before falls outside those hours it goes earlier (9 PM), never later. Someone booked after 9 PM for the next morning gets no text. Their arrival is their planned In time, else the day's call time, else its start. **Send now** on a day sends it right away to everyone that day who hasn't had it.
+- The evening-before text goes by itself 12 hours before each person's arrival, only between 8 AM and 9 PM job time. When 12 hours before falls outside those hours it goes earlier (9 PM), never later. Someone booked late at night gets it at 8 AM, or not at all if they arrive before then. Their arrival is their planned In time, else the day's call time, else its start. **Send now** on a day sends it right away to everyone that day who hasn't had it.
 - **Not coming** and **no reply** also show by the name in **Timekeeping**, with a count in the day header, and in the job's **Health Check**.
 
 ### The job's Messages tab {#job-messages}

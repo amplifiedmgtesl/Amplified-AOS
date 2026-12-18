@@ -13,7 +13,7 @@ const ROWS: { what: string; when: string; notes: string }[] = [
   {
     what: "Evening-before text",
     when: "Checked every hour. Each person gets it 12 hours before their arrival.",
-    notes: "Only between 8 AM and 9 PM in the job's time zone. When 12 hours before falls outside those hours, it goes earlier (9 PM), never later. Someone booked after 9 PM for the next morning gets no text. A job whose crew page isn't ready gets none (Health Check shows it). Anyone who hasn't acknowledged the PPE list gets the PPE text again with it.",
+    notes: "Only between 8 AM and 9 PM in the job's time zone. When 12 hours before falls outside those hours, it goes earlier (9 PM), never later. Someone booked late at night gets it at 8 AM, or not at all if they arrive before then. A job whose crew page isn't ready gets none (Health Check shows it). Anyone who hasn't acknowledged the PPE list gets the PPE text again with it.",
   },
   {
     what: "Paychex: get the latest",
