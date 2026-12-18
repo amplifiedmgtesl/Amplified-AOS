@@ -210,6 +210,7 @@ export default function MessageThread({ id }: { id: string }) {
             {person?.employee_key || job ? "Change person / job" : "Link person / job"}
           </button>
         </div>
+        {error && <div style={{ color: "#b91c1c", fontSize: 13, marginTop: 8 }}>{error}</div>}
         {linking && (
           <div className="grid2" style={{ marginTop: 10 }}>
             <div style={{ position: "relative" }}>
