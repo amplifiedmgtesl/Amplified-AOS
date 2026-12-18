@@ -134,7 +134,7 @@ describe("isAutoReply", () => {
   });
 });
 
-import { jobCodesInText, jobQuestionPrefix } from "@/lib/messages/threads";
+import { jobCodesInText, jobQuestionPrefix, messagesToMove } from "@/lib/messages/threads";
 
 describe("job code in a question (John 12/18)", () => {
   it("reads the bracketed code from the crew page's subject or text", () => {
@@ -147,5 +147,19 @@ describe("job code in a question (John 12/18)", () => {
   it("builds the pre-filled line", () => {
     expect(jobQuestionPrefix("WWE Houston", "k7qm2x")).toBe("Question about WWE Houston (K7QM2X)");
     expect(jobQuestionPrefix(null, "K7QM2X")).toBe("Question about the job (K7QM2X)");
+  });
+});
+
+describe("messages that follow a conversation to a job picked by hand", () => {
+  const row = (id: string, job: string | null, day: string, batch: string | null = null) =>
+    ({ id, job_request_id: job, created_at: `2026-12-${day}T12:00:00Z`, batch_id: batch });
+  it("moves a whole voicemail or email, but never a crew send", () => {
+    expect(messagesToMove([row("a", null, "17"), row("b", "j1", "01"), row("c", "j1", "17", "b1")], "email", "j1")).toEqual(["a", "b"]);
+    expect(messagesToMove([row("a", null, "17")], "voice", null)).toEqual(["a"]);
+  });
+  it("moves only a text conversation's last 7 days on no job or the old job", () => {
+    const rows = [row("new", null, "17"), row("old-job", "j1", "16"), row("other-job", "j2", "16"), row("crew", "j1", "16", "b1"), row("stale", null, "05")];
+    expect(messagesToMove(rows, "sms", "j1")).toEqual(["new", "old-job"]);
+    expect(messagesToMove([], "sms", null)).toEqual([]);
   });
 });

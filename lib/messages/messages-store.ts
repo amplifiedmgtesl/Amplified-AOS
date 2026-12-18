@@ -100,10 +100,17 @@ export async function markThreadRead(id: string): Promise<void> {
   await supabase.from("message_threads").update({ unread: false }).eq("id", id).eq("unread", true);
 }
 
-/** Link a conversation to a person and/or job (e.g. a fresh email from an unknown address). */
+/** Link a conversation to a person and/or job (e.g. a fresh email from an unknown address). Its messages move with it. */
 export async function linkThread(id: string, patch: { employee_key?: string | null; job_request_id?: string | null }): Promise<string | null> {
-  const { error } = await supabase.from("message_threads").update(patch).eq("id", id);
-  return error?.message ?? null;
+  const token = await accessToken();
+  const res = await fetch("/api/messages/link", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token ?? ""}` },
+    body: JSON.stringify({ threadId: id, employeeKey: patch.employee_key, jobRequestId: patch.job_request_id }),
+  });
+  if (res.ok) return null;
+  const r = await res.json().catch(() => ({}));
+  return r.error ?? `Failed (${res.status})`;
 }
 
 // ── Names for lists ────────────────────────────────────────────────────

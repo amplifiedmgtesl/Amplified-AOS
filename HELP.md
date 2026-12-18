@@ -566,7 +566,7 @@ The list stays on the tab and dropdowns you last used, also when you come back f
 
 Open a conversation to read it and reply. The newest message is at the top. Each message shows the address or number it went to or came from; click an email address to start a New email to it, or a phone number to call it. **Send reply** sends from jobs@amplified-aos.com in the same thread and marks it done. You can start from a template; any fill-in that can't be filled shows in red and stops the send. Quoted earlier emails are hidden: **Show quoted text** shows them.
 
-**Link person / job** (or **Change person / job**) at the top of a conversation sets the person and job. AOS links the person by their email address or phone number, and the job only from the crew page's code or a reply to a job message; voicemails are never linked to a job. If it got it wrong, pick another person or job; **Clear** takes the person off.
+**Link person / job** (or **Change person / job**) at the top of a conversation sets the person and job. AOS links the person by their email address or phone number, and the job only from the crew page's code or a reply to a job message; voicemails are never linked to a job. If it got it wrong, pick another person or job; **Clear** takes the person off. The messages move too, so they show on that person's page and on the job's Messages tab. Crew sends stay on the job they were sent for.
 
 AOS hides Social Security numbers and bank or card numbers in emails it receives (🔒 shows when it did). Attachments are listed by name.
 

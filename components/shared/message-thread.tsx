@@ -218,7 +218,7 @@ export default function MessageThread({ id }: { id: string }) {
                 {thread.employee_key && (
                   <button type="button" className="secondary" style={{ fontSize: 11, padding: "1px 6px", marginLeft: 8 }}
                     title="This isn't them: take the person off this conversation"
-                    onClick={async () => { await linkThread(id, { employee_key: null }); reload(); }}>Clear</button>
+                    onClick={async () => { const e = await linkThread(id, { employee_key: null }); if (e) setError(e); else reload(); }}>Clear</button>
                 )}
               </label>
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type a name" style={{ width: "100%" }} />
@@ -226,8 +226,8 @@ export default function MessageThread({ id }: { id: string }) {
                 <div className="card" style={{ position: "absolute", zIndex: 5, left: 0, right: 0, padding: 6, maxHeight: 220, overflow: "auto" }}>
                   {found.map((p) => (
                     <div key={p.employee_key} style={{ padding: "5px 8px", cursor: "pointer" }} onMouseDown={async () => {
-                      await linkThread(id, { employee_key: p.employee_key });
-                      setQ(""); setFound([]); reload();
+                      const err = await linkThread(id, { employee_key: p.employee_key });
+                      setQ(""); setFound([]); if (err) setError(err); else reload();
                     }}>{p.full_name} <span className="muted" style={{ fontSize: 12 }}>{p.email}</span></div>
                   ))}
                 </div>
@@ -235,7 +235,7 @@ export default function MessageThread({ id }: { id: string }) {
             </div>
             <div>
               <label className="field-label">Job</label>
-              <select value={thread.job_request_id ?? ""} onChange={async (e) => { await linkThread(id, { job_request_id: e.target.value || null }); reload(); }} style={{ width: "100%" }}>
+              <select value={thread.job_request_id ?? ""} onChange={async (ev) => { const e = await linkThread(id, { job_request_id: ev.target.value || null }); if (e) setError(e); else reload(); }} style={{ width: "100%" }}>
                 <option value="">(none)</option>
                 {jobs.map((j) => <option key={j.id} value={j.id}>{j.request_date ?? ""} · {j.event_name ?? j.job_no}</option>)}
               </select>

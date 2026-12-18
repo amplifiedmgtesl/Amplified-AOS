@@ -90,6 +90,26 @@ export function jobQuestionPrefix(jobName: string | null | undefined, code: stri
   return `Question about ${jobName || "the job"} (${code.toUpperCase()})`;
 }
 
+/**
+ * Which of a conversation's messages follow it to a job picked by hand.
+ * Crew sends stay on the job they were sent for. A voicemail or email moves
+ * whole; a text conversation can run across jobs, so only its last 7 days,
+ * and only messages on no job or on the job being replaced.
+ */
+export function messagesToMove(
+  rows: { id: string; batch_id: string | null; job_request_id: string | null; created_at: string }[],
+  channel: string,
+  oldJobId: string | null,
+): string[] {
+  const own = rows.filter((r) => !r.batch_id);
+  if (channel !== "sms") return own.map((r) => r.id);
+  const newest = Math.max(0, ...rows.map((r) => new Date(r.created_at).getTime()));
+  return own
+    .filter((r) => newest - new Date(r.created_at).getTime() <= 7 * 86400000)
+    .filter((r) => !r.job_request_id || r.job_request_id === oldJobId)
+    .map((r) => r.id);
+}
+
 /** "Re: RE: Fwd: Paid 12/18" → "Paid 12/18" (for showing and matching). */
 export function baseSubject(subject: string | null | undefined): string {
   let s = (subject ?? "").trim();
