@@ -92,3 +92,9 @@ export function batchesOf(rows: BulkLogRow[]): BulkBatch[] {
 export function bulkCountLabel(g: Pick<BulkGroup, "sends" | "people">): string {
   return `${g.sends} ${g.sends === 1 ? "send" : "sends"} · ${g.people} ${g.people === 1 ? "person" : "people"}`;
 }
+
+/** "3 texts · 1 email · 2 failed" */
+export function bulkChannelLabel(g: Pick<BulkGroup, "texts" | "emails" | "failed">): string {
+  const n = (c: number, one: string, many: string) => (c ? `${c} ${c === 1 ? one : many}` : "");
+  return [n(g.texts, "text", "texts"), n(g.emails, "email", "emails"), n(g.failed, "failed", "failed")].filter(Boolean).join(" · ");
+}

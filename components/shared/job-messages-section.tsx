@@ -13,7 +13,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAppPaths } from "@/lib/nav/paths";
 import { formatPhone } from "@/lib/dialpad/events";
-import { bulkCountLabel, groupBulk, type BulkGroup } from "@/lib/messages/bulk";
+import { bulkChannelLabel, bulkCountLabel, groupBulk, type BulkGroup } from "@/lib/messages/bulk";
 import { CATEGORY_LABEL, categoryFor, type Category } from "@/lib/crew-texts/logic";
 import { employeeNames, loadJobMessages, threadStatuses, type JobMessage, type ThreadStatus } from "@/lib/messages/messages-store";
 
@@ -118,7 +118,7 @@ export function JobMessagesSection({ jobRequestId }: { jobRequestId: string }) {
                 <td style={{ whiteSpace: "nowrap" }}>📣 ↗ {fmt(line.g.lastAt)}</td>
                 <td>{bulkCountLabel(line.g)}</td>
                 <td className="muted">
-                  {[line.g.texts ? `${line.g.texts} texts` : "", line.g.emails ? `${line.g.emails} emails` : "", line.g.failed ? `${line.g.failed} failed` : ""].filter(Boolean).join(" · ")}
+                  {bulkChannelLabel(line.g)}
                 </td>
                 <td>{CATEGORY_LABEL[line.g.category as Category] ?? line.g.category}</td>
               </tr>

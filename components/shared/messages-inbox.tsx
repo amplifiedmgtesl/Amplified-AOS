@@ -14,7 +14,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useAppPaths } from "@/lib/nav/paths";
 import { useRouter, useSearchParams } from "next/navigation";
-import { bulkCountLabel, groupBulk, type BulkGroup } from "@/lib/messages/bulk";
+import { bulkChannelLabel, bulkCountLabel, groupBulk, type BulkGroup } from "@/lib/messages/bulk";
 import { CATEGORY_LABEL, type Category } from "@/lib/crew-texts/logic";
 import {
   employeeNames,
@@ -188,7 +188,7 @@ export default function MessagesInbox() {
                 <td>
                   {CATEGORY_LABEL[line.g.category as Category] ?? line.g.category}
                   <div className="muted" style={{ fontSize: 12, fontWeight: 400 }}>
-                    {[line.g.texts ? `${line.g.texts} texts` : "", line.g.emails ? `${line.g.emails} emails` : "", line.g.failed ? `${line.g.failed} failed` : ""].filter(Boolean).join(" · ")}
+                    {bulkChannelLabel(line.g)}
                   </div>
                 </td>
                 <td style={{ fontSize: 13 }}>{jobs.get(line.g.jobRequestId) || ""}</td>

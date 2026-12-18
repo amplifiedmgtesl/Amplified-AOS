@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { batchesOf, bulkCountLabel, groupBulk, type BulkLogRow } from "@/lib/messages/bulk";
+import { batchesOf, bulkChannelLabel, bulkCountLabel, groupBulk, type BulkLogRow } from "@/lib/messages/bulk";
 
 const row = (o: Partial<BulkLogRow>): BulkLogRow => ({
   id: Math.random().toString(36), job_request_id: "j1", category: "invite", batch_id: "b1", channel: "sms",
@@ -32,5 +32,12 @@ describe("batchesOf", () => {
     const b = batchesOf([row({ batch_id: "b1" }), row({ batch_id: "b2", created_at: "2026-12-18T12:00:00Z" }), row({ batch_id: "b1", created_at: "2026-12-18T10:01:00Z" })]);
     expect(b.map((x) => x.batchId)).toEqual(["b2", "b1"]);
     expect(b[1].rows).toHaveLength(2);
+  });
+});
+
+describe("bulkChannelLabel", () => {
+  it("counts each channel, singular for one", () => {
+    expect(bulkChannelLabel({ texts: 1, emails: 0, failed: 0 })).toBe("1 text");
+    expect(bulkChannelLabel({ texts: 3, emails: 1, failed: 2 })).toBe("3 texts · 1 email · 2 failed");
   });
 });
