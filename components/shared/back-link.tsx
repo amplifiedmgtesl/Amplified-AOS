@@ -7,24 +7,40 @@
  */
 
 import Link from "next/link";
-import { useRouter, usePathname, useSearchParams } from "next/navigation";
+import { useRouter, usePathname } from "next/navigation";
 import { useEffect } from "react";
+import { nextTrail } from "@/lib/nav/trail";
 
-const KEY = "aos-nav-prev";
-const CUR = "aos-nav-cur";
+const KEY = "aos-trail";
 
-/** Remembers the previous in-app page. Mounted once in each layout. */
+// Was this page reached with Back/Forward? Set by popstate (moving inside the
+// app) or by the browser's own record (a full page load).
+let viaHistory = false;
+let firstLoad = true;
+if (typeof window !== "undefined") window.addEventListener("popstate", () => { viaHistory = true; });
+
+function readTrail(): string[] {
+  try { return JSON.parse(sessionStorage.getItem(KEY) || "[]"); } catch { return []; }
+}
+
+/** Keeps the trail of pages, and opens a new page at its top. Mounted once in each layout. */
 export function NavTracker() {
   const pathname = usePathname();
-  const search = useSearchParams();
   useEffect(() => {
-    try {
-      const here = pathname + (search?.toString() ? `?${search}` : "");
-      const cur = sessionStorage.getItem(CUR);
-      if (cur && cur !== here) sessionStorage.setItem(KEY, cur);
-      sessionStorage.setItem(CUR, here);
-    } catch { /* private mode */ }
-  }, [pathname, search]);
+    const loadedByHistory = firstLoad
+      && (performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined)?.type === "back_forward";
+    const back = viaHistory || loadedByHistory;
+    const trail = readTrail();
+    const next = nextTrail(trail, pathname, back);
+    if (next !== trail) {
+      // Otherwise a page opened from far down another one starts scrolled
+      // down, with its back link out of sight.
+      if (!back && !firstLoad && !window.location.hash) window.scrollTo(0, 0);
+      try { sessionStorage.setItem(KEY, JSON.stringify(next)); } catch { /* private mode */ }
+    }
+    viaHistory = false;
+    firstLoad = false;
+  }, [pathname]);
   return null;
 }
 
@@ -46,9 +62,8 @@ export function BackLink({ fallback, label = "Back", style }: { fallback: string
         className="secondary hide-print"
         style={{ ...backLinkStyle, ...style }}
         onClick={(e) => {
-          let prev: string | null = null;
-          try { prev = sessionStorage.getItem(KEY); } catch { /* ignore */ }
-          if (prev && window.history.length > 1) { e.preventDefault(); router.back(); }
+          if (e.metaKey || e.ctrlKey || e.shiftKey) return; // new tab
+          if (readTrail().length > 1) { e.preventDefault(); router.back(); }
         }}
       >
         ← {label}

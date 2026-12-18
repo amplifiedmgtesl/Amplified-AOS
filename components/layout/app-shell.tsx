@@ -4,7 +4,6 @@ import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { HelpButton } from "./help-button";
-import { Suspense } from "react";
 import { NavTracker } from "@/components/shared/back-link";
 import { usePathname } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
@@ -317,7 +316,7 @@ export function AppShell({
       {navOpen ? <div className="nav-backdrop" onClick={() => setNavOpen(false)} /> : null}
 
       <main className="main">
-        <Suspense fallback={null}><NavTracker /></Suspense>
+        <NavTracker />
         <div className="topbar">
           {/* Hamburger — mobile only (hidden on desktop via CSS). */}
           <button

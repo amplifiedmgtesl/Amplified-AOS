@@ -6,7 +6,6 @@ import { usePathname } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
 import { openTimeclock } from "@/lib/timeclock/open";
 import { HelpButton } from "@/components/layout/help-button";
-import { Suspense } from "react";
 import { NavTracker } from "@/components/shared/back-link";
 
 const nav = [
@@ -139,7 +138,7 @@ export default function LeadLayout({ children }: { children: ReactNode }) {
       {navOpen ? <div className="nav-backdrop" onClick={() => setNavOpen(false)} /> : null}
 
       <main className="main">
-        <Suspense fallback={null}><NavTracker /></Suspense>
+        <NavTracker />
         <div className="topbar">
           {/* Hamburger — mobile only (hidden on desktop via CSS). */}
           <button

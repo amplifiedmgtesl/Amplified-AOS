@@ -95,7 +95,7 @@ export default async function JobPage({ params }: { params: Promise<{ code: stri
             <div style={{ marginTop: 10, display: "grid", gap: 10 }}>
               <div>
                 <a href={`/job/${code}/calendar`} style={btn2}>iPhone, Android or Outlook</a>
-                <div style={{ fontSize: 13, color: "#6b7280", marginTop: 4 }}>Adds {events.length === 1 ? "the day" : `all ${events.length} days`} at once.</div>
+                <div style={{ fontSize: 13, color: "#6b7280", marginTop: 4 }}>Adds {events.length === 1 ? "the day" : events.length === 2 ? "both days" : `all ${events.length} days`}{events.length > 1 ? " at once" : ""}.</div>
               </div>
               <div>
                 <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 6 }}>Google Calendar{events.length > 1 ? ": one day at a time" : ""}</div>
