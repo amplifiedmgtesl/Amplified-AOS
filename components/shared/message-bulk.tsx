@@ -9,6 +9,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { BackRow } from "./back-link";
 import { useSearchParams } from "next/navigation";
 import { useAppPaths } from "@/lib/nav/paths";
 import { batchesOf, bulkCountLabel, groupBulk } from "@/lib/messages/bulk";
@@ -65,9 +66,10 @@ export default function MessageBulk() {
   const batches = rows ? batchesOf(rows) : [];
 
   return (
+    <>
+    <BackRow fallback={paths.messages} />
     <div className="card">
       <div className="action-row" style={{ marginBottom: 12, gap: 8, flexWrap: "wrap" }}>
-        <Link href={paths.messages}><button className="secondary">← Messages</button></Link>
         <h3 style={{ margin: 0, flex: 1 }}>
           {label} · {jobId ? <Link href={`${paths.job(jobId)}?tab=messages`}>{jobName || "job"}</Link> : ""}
         </h3>
@@ -120,5 +122,6 @@ export default function MessageBulk() {
         </table>
       )}
     </div>
+    </>
   );
 }

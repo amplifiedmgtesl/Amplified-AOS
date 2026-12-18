@@ -20,6 +20,7 @@ function rowToAssignment(r: any): JobRequestAssignment {
     linkedToId: r.linked_to_id ?? null,
     reminderSent: !!r.reminder_sent,
     dayTextAt: r.day_text_at ?? null,
+    bookedTextAt: r.booked_text_at ?? null,
     coming: r.coming ?? null,
     confirmed: !!r.confirmed,
     notes: r.notes ?? undefined,

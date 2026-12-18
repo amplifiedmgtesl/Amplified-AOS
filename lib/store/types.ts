@@ -591,6 +591,8 @@ export type JobRequestAssignment = {
   reminderSent?: boolean;
   /** Evening-before text: when it went, and their reply ("yes" = coming, "no"). Read-only here; set by AOS. */
   dayTextAt?: string | null;
+  /** When the You're booked text or email went (AOS sets it). */
+  bookedTextAt?: string | null;
   coming?: string | null;
   confirmed: boolean;
   notes?: string;

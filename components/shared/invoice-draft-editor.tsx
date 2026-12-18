@@ -7,6 +7,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { BackRow } from "./back-link";
 import { JobHealthBanner } from "./job-health-banner";
 import { confirmHealthOnIssue } from "@/lib/job-health/confirm-on-issue";
 import { useRouter } from "next/navigation";
@@ -722,6 +723,8 @@ export default function InvoiceDraftEditor({ id }: { id: string }) {
     : null;
 
   return (
+    <>
+    <BackRow fallback="/invoices" />
     <div className="card">
       <div className="action-row" style={{ marginBottom: 12, alignItems: "baseline" }}>
         <h2 className="section-title" style={{ margin: 0, flex: 1 }}>
@@ -730,7 +733,6 @@ export default function InvoiceDraftEditor({ id }: { id: string }) {
           {invoice.invoiceType ? <span className="muted" style={{ marginLeft: 8 }}>{invoice.invoiceType}</span> : null}
         </h2>
         <span className="muted">{saving === "saving" ? "Saving…" : saving === "saved" ? "Saved ✓" : ""}</span>
-        <Link href="/invoices" className="badge">← All Invoices</Link>
       </div>
 
       <div className="muted" style={{ marginBottom: 12, fontSize: 13 }}>
@@ -1321,5 +1323,6 @@ export default function InvoiceDraftEditor({ id }: { id: string }) {
         <button className="secondary" onClick={onDelete}>Delete</button>
       </div>
     </div>
+    </>
   );
 }

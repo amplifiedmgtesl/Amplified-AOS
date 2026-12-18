@@ -3,6 +3,7 @@
 import { JobPrintSheet } from "./job-print-sheet";
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { BackLink } from "./back-link";
 import { useRouter } from "next/navigation";
 import { upsertJobRequest, deleteJobRequest, loadJobRequests, setJobPayrollExempt, setActiveJob, copyRateCardForJob } from "@/lib/store/app-store";
 import { createDraftFromJob, pickRateCardForJob, loadJobQuoteState } from "@/lib/store/quotes";
@@ -495,14 +496,7 @@ export default function JobDetail({
 
   const statusLabel = JOB_REQUEST_STATUSES.find((s) => s.value === form.status)?.label ?? form.status;
 
-  const backLink = (
-    <Link href={basePath} className="secondary" style={{
-      display: "inline-block", textDecoration: "none", padding: "6px 12px",
-      border: "1px solid var(--border, #e5e7eb)", borderRadius: 6, fontSize: 13,
-    }}>
-      ← Back to jobs
-    </Link>
-  );
+  const backLink = <BackLink fallback={basePath} />;
 
   // Payroll can view existing jobs but never create one (the list hides the
   // + New Job button; this covers direct /new links).
@@ -897,16 +891,6 @@ export default function JobDetail({
               Print
             </button>
           )}
-          {editingId && (
-            <button
-              type="button"
-              className="secondary"
-              onClick={() => { window.location.href = `${window.location.pathname.startsWith("/lead") ? "/lead/messages" : "/messages"}/new?job=${encodeURIComponent(editingId)}`; }}
-              title="Email this job's crew from jobs@amplified-aos.com, one email each"
-            >
-              ✉️ Email crew
-            </button>
-          )}
           {editingId && form.addToCalendar && (
             <button
               onClick={sendToGoogleCalendar}
@@ -1016,7 +1000,6 @@ export default function JobDetail({
             editingId
               ? <>
                   <JobRequestCrewSection jobRequestId={editingId} disabled={isCrewLocked} hideHeader onChanged={() => setCrewHealthKey((k) => k + 1)} />
-                  {canText && <JobBookedCrewSection jobRequestId={editingId} refreshKey={crewHealthKey + refreshKey} />}
                 </>
               : <div className="muted" style={{ fontSize: 13, padding: "8px 0" }}>
                   Save the job first to start assigning crew.
@@ -1033,7 +1016,10 @@ export default function JobDetail({
 
           {sectionTab === "messages" && canText && (
             editingId
-              ? <JobMessagesSection jobRequestId={editingId} />
+              ? <>
+                  <JobBookedCrewSection jobRequestId={editingId} refreshKey={crewHealthKey + refreshKey} />
+                  <JobMessagesSection jobRequestId={editingId} />
+                </>
               : <div className="muted" style={{ fontSize: 13, padding: "8px 0" }}>
                   Save the job first.
                 </div>

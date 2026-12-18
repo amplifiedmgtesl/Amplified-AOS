@@ -4,7 +4,7 @@
  * Crew messages on a job (crew texting plan 2026-12-17; John's review 12/18):
  * - JobCrewPageBox (job details, by the venue): the crew page link, always
  *   there, and Crew Instructions.
- * - JobBookedCrewSection (Assigned Crew tab): Text booked crew (You're booked
+ * - JobBookedCrewSection (Messages tab; John 12/18: sending lives on Messages): Text booked crew (You're booked
  *   text + email, PPE and payroll setup), each person's PPE / payroll, each
  *   day's evening-before text and answer, and "send now" per day. Waits until
  *   the crew page is ready (venue, address, a time each day).
@@ -180,20 +180,16 @@ export function JobCrewPageBox({ jobRequestId, readOnly }: { jobRequestId: strin
 // ── Booked crew messages (Assigned Crew tab) ────────────────────────────
 
 export function JobBookedCrewSection({ jobRequestId, readOnly, refreshKey }: { jobRequestId: string; readOnly?: boolean; refreshKey?: number }) {
-  const paths = useAppPaths();
   const [days, setDays] = useState<Day[]>([]);
   const [asg, setAsg] = useState<Asg[]>([]);
-  const [people, setPeople] = useState<Map<string, Emp>>(new Map());
-  const [ppe, setPpe] = useState<{ version: number; acked: Set<string> } | null>(null);
   const [notReady, setNotReady] = useState("");
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const [{ data: job }, { data: dayRows }, { data: pv }] = await Promise.all([
+    const [{ data: job }, { data: dayRows }] = await Promise.all([
       supabase.from("job_requests").select("venue, venue_address, city").eq("id", jobRequestId).single(),
       supabase.from("job_request_days").select("id, event_date, call_time, start_time").eq("job_request_id", jobRequestId).order("event_date"),
-      supabase.from("ppe_versions").select("version").order("version", { ascending: false }).limit(1),
     ]);
     const d = ((dayRows ?? []) as Day[]).filter((x) => x.event_date);
     setDays(d);
@@ -207,13 +203,6 @@ export function JobBookedCrewSection({ jobRequestId, readOnly, refreshKey }: { j
       a = ((data ?? []) as Asg[]).filter((x) => x.employee_key);
     }
     setAsg(a);
-    const keys = [...new Set(a.map((x) => x.employee_key!))];
-    setPeople(await loadPeople(keys));
-    const version = (pv ?? [])[0]?.version as number | undefined;
-    if (version && keys.length) {
-      const { data } = await supabase.from("ppe_acks").select("employee_key").eq("version", version).in("employee_key", keys);
-      setPpe({ version, acked: new Set(((data ?? []) as any[]).map((r) => r.employee_key)) });
-    } else setPpe(version ? { version, acked: new Set() } : null);
   }, [jobRequestId]);
 
   useEffect(() => { load(); }, [load, refreshKey]);
@@ -234,14 +223,12 @@ export function JobBookedCrewSection({ jobRequestId, readOnly, refreshKey }: { j
 
   const crewKeys = useMemo(() => [...new Set(asg.map((a) => a.employee_key!))], [asg]);
   const notTexted = crewKeys.filter((k) => asg.some((a) => a.employee_key === k && !a.booked_text_at));
-  const bookedAt = (k: string) => asg.filter((a) => a.employee_key === k).map((a) => a.booked_text_at).filter(Boolean).sort()[0] ?? null;
   if (!crewKeys.length) return null;
 
   return (
-    <section style={{ marginTop: 16 }}>
+    <section style={{ marginBottom: 12 }}>
       <Notice notice={notice} />
-      <div className="action-row" style={{ marginBottom: 6, flexWrap: "wrap" }}>
-        <h3 className="section-title" style={{ fontSize: 15, margin: 0, flex: 1 }}>Crew messages</h3>
+      <div className="action-row" style={{ flexWrap: "wrap", gap: 6 }}>
         {!readOnly && (
           <button
             type="button"
@@ -252,57 +239,21 @@ export function JobBookedCrewSection({ jobRequestId, readOnly, refreshKey }: { j
             {busy === "booked" ? "Sending…" : `Text booked crew (${notTexted.length})`}
           </button>
         )}
-      </div>
-      <div style={{ overflowX: "auto" }}>
-        <table className="table" style={{ fontSize: 13 }}>
-          <thead>
-            <tr>
-              <th>Name</th><th>Phone</th><th>You&apos;re booked</th><th title={ppe ? `PPE version ${ppe.version}` : ""}>PPE</th><th>Payroll</th>
-              {days.map((d) => <th key={d.id} title="Evening-before text and answer">{dayName(d.event_date)} {shortDate(d.event_date)}</th>)}
-            </tr>
-          </thead>
-          <tbody>
-            {crewKeys.map((k) => {
-              const e = people.get(k);
+        {days.length > 0 && !readOnly && (
+          <>
+            <span className="muted" style={{ fontSize: 12, marginLeft: 8 }} title="Goes automatically 12 hours before each person's arrival, between 8 AM and 9 PM job time">Evening-before text:</span>
+            {days.map((d) => {
+              const rows = asg.filter((a) => a.job_request_day_id === d.id);
+              const left = new Set(rows.filter((a) => !a.day_text_at).map((a) => a.employee_key)).size;
               return (
-                <tr key={k}>
-                  <td><Link href={paths.employee(k, "messages")}>{nameOf(e) || k}</Link></td>
-                  <td style={{ color: phoneKey(e?.phone) ? undefined : "#b91c1c" }}>{phoneKey(e?.phone) ? formatPhone(e!.phone) : "no mobile"}</td>
-                  <td>{bookedAt(k) ? fmtWhen(bookedAt(k)) : <span className="muted">not yet</span>}</td>
-                  <td>{ppe?.acked.has(k) ? "✓" : <span className="muted">not yet</span>}</td>
-                  <td>{e?.paychex_worker_id ? "✓" : <span style={{ color: "#b45309" }}>not set up</span>}</td>
-                  {days.map((d) => {
-                    const rows = asg.filter((a) => a.employee_key === k && a.job_request_day_id === d.id);
-                    if (!rows.length) return <td key={d.id} />;
-                    const r = rows.find((x) => x.coming) ?? rows[0];
-                    return (
-                      <td key={d.id} title={r.day_text_at ? `Texted ${fmtWhen(r.day_text_at)}` : "Not texted yet"}>
-                        {r.coming === "yes" ? <strong style={{ color: "#166534" }}>✓ coming</strong>
-                          : r.coming === "no" ? <strong style={{ color: "#b91c1c" }}>✗ not coming</strong>
-                          : r.day_text_at ? <span style={{ color: "#b45309" }}>no reply</span> : <span className="muted">·</span>}
-                      </td>
-                    );
-                  })}
-                </tr>
+                <button key={d.id} type="button" className="secondary" disabled={!!busy || left === 0 || !!notReady} onClick={() => run(`day-${d.id}`, { action: "day_now", dayId: d.id })} title={notReady || "Send it now to everyone that day who hasn't had it"}>
+                  {busy === `day-${d.id}` ? "Sending…" : `${dayName(d.event_date)} ${shortDate(d.event_date)}: send now (${left})`}
+                </button>
               );
             })}
-          </tbody>
-        </table>
+          </>
+        )}
       </div>
-      {days.length > 0 && !readOnly && (
-        <div className="action-row" style={{ marginTop: 8, flexWrap: "wrap", gap: 6 }}>
-          <span className="muted" style={{ fontSize: 12 }} title="Goes automatically 12 hours before each person's arrival, between 8 AM and 9 PM job time">Evening-before text:</span>
-          {days.map((d) => {
-            const rows = asg.filter((a) => a.job_request_day_id === d.id);
-            const left = new Set(rows.filter((a) => !a.day_text_at).map((a) => a.employee_key)).size;
-            return (
-              <button key={d.id} type="button" className="secondary" disabled={!!busy || left === 0 || !!notReady} onClick={() => run(`day-${d.id}`, { action: "day_now", dayId: d.id })} title={notReady || "Send it now to everyone that day who hasn't had it"}>
-                {busy === `day-${d.id}` ? "Sending…" : `${dayName(d.event_date)} ${shortDate(d.event_date)}: send now (${left})`}
-              </button>
-            );
-          })}
-        </div>
-      )}
     </section>
   );
 }

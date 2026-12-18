@@ -70,6 +70,26 @@ export function findJobCode(addresses: (string | null | undefined)[], domain: st
   return null;
 }
 
+/**
+ * The job code the crew page puts in a question (John 12/18: everything goes
+ * to jobs@ / the crew number; "Question about WWE Houston (K7QM2X)" files it
+ * on the job). Returns every bracketed 4–12 letter/digit code, upper-cased;
+ * the caller keeps the one that is a real job.
+ */
+export function jobCodesInText(text: string | null | undefined): string[] {
+  const out: string[] = [];
+  for (const m of (text ?? "").matchAll(/\(([A-Za-z0-9]{4,12})\)/g)) {
+    const c = m[1].toUpperCase();
+    if (/\d/.test(c) || c === m[1]) if (!out.includes(c)) out.push(c);
+  }
+  return out;
+}
+
+/** The subject or text the crew page pre-fills. */
+export function jobQuestionPrefix(jobName: string | null | undefined, code: string): string {
+  return `Question about ${jobName || "the job"} (${code.toUpperCase()})`;
+}
+
 /** "Re: RE: Fwd: Paid 12/18" → "Paid 12/18" (for showing and matching). */
 export function baseSubject(subject: string | null | undefined): string {
   let s = (subject ?? "").trim();

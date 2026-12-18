@@ -143,3 +143,15 @@ export async function officeUserFromToken(token: string | null | undefined): Pro
   if (!["admin", "coordinator", "payroll", "crew_leader"].includes(role)) return null;
   return { id: user.id, email: user.email, role, name: (profile?.full_name as string) ?? "" };
 }
+
+
+/** The first code (from jobCodesInText) that is a real job's share code. */
+export async function jobIdForCodes(codes: string[]): Promise<string | null> {
+  if (!codes.length) return null;
+  const { data } = await supabaseAdmin.from("job_requests").select("id, share_code").in("share_code", codes);
+  for (const c of codes) {
+    const hit = ((data ?? []) as any[]).find((r) => r.share_code === c);
+    if (hit) return hit.id as string;
+  }
+  return null;
+}

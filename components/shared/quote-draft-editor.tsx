@@ -18,6 +18,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { BackRow } from "./back-link";
 import { JobHealthBanner } from "./job-health-banner";
 import { confirmHealthOnIssue } from "@/lib/job-health/confirm-on-issue";
 import { useRouter } from "next/navigation";
@@ -697,6 +698,8 @@ export default function QuoteDraftEditor({ id }: { id: string }) {
   };
 
   return (
+    <>
+    <BackRow fallback="/quotes" />
     <div className="card">
       <div className="action-row" style={{ marginBottom: 12, alignItems: "baseline" }}>
         <h2 className="section-title" style={{ margin: 0, flex: 1 }}>
@@ -709,7 +712,6 @@ export default function QuoteDraftEditor({ id }: { id: string }) {
         <span className="muted">
           {saving === "saving" ? "Saving…" : saving === "saved" ? "Saved ✓" : ""}
         </span>
-        <Link href="/quotes" className="badge">← All Quotes</Link>
       </div>
       <div className="muted" style={{ marginBottom: 12, fontSize: 13 }}>
         Projected quote # — finalized when you click Issue Quote. {!job?.job_no ? "Job has no job_no yet; finish the job request first." : null}
@@ -1111,5 +1113,6 @@ export default function QuoteDraftEditor({ id }: { id: string }) {
         <button className="secondary" onClick={onDelete}>Delete</button>
       </div>
     </div>
+    </>
   );
 }

@@ -33,13 +33,14 @@ import {
   displayName,
   domainOf,
   findJobCode,
+  jobCodesInText,
   findReplyToken,
   htmlToText,
   isAutoReply,
   redactSensitive,
   snippet,
 } from "@/lib/messages/threads";
-import { createThread, employeeKeyForEmail, threadByToken, touchThread } from "@/lib/messages/threads-server";
+import { jobIdForCodes, createThread, employeeKeyForEmail, threadByToken, touchThread } from "@/lib/messages/threads-server";
 import { applyEmailReply } from "@/lib/crew-texts/actions";
 
 export const dynamic = "force-dynamic";
@@ -126,12 +127,10 @@ export async function POST(req: NextRequest) {
 
   if (!thread && !fromUs) {
     const employeeKey = await employeeKeyForEmail(from);
+    // The job: from the code the crew page puts in the subject (John 12/18),
+    // or an older job-<code>@ address.
     const jobCode = findJobCode(allTo, ourDomain);
-    let jobRequestId: string | null = null;
-    if (jobCode) {
-      const { data: j } = await supabaseAdmin.from("job_requests").select("id").eq("share_code", jobCode).limit(1);
-      jobRequestId = ((j ?? [])[0] as any)?.id ?? null;
-    }
+    const jobRequestId = await jobIdForCodes([...jobCodesInText(subject), ...(jobCode ? [jobCode] : [])]);
     thread = await createThread({
       subject: baseSubject(subject) || "(no subject)",
       employeeKey,

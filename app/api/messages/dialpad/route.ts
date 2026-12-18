@@ -29,7 +29,8 @@ import { verifyDialpadEvent } from "@/lib/dialpad/webhook";
 import { describeEvent, eventKind, formatPhone, phoneKey, readSms, readVoicemail, smsDelivery } from "@/lib/dialpad/events";
 import { employeeForPhone, latestThreadForPhone } from "@/lib/dialpad/server";
 import { redactSensitive, snippet } from "@/lib/messages/threads";
-import { createThread, touchThread } from "@/lib/messages/threads-server";
+import { createThread, jobIdForCodes, touchThread } from "@/lib/messages/threads-server";
+import { jobCodesInText } from "@/lib/messages/threads";
 import { applyReply } from "@/lib/crew-texts/actions";
 
 export const dynamic = "force-dynamic";
@@ -107,6 +108,8 @@ async function handleSms(e: Record<string, any>) {
     });
   }
 
+  // "Text us" on the crew page puts the job code in the text (John 12/18).
+  const codeJob = await jobIdForCodes(jobCodesInText(text));
   const attachments = sms.mmsUrl ? [{ filename: "picture", content_type: null, size: null, url: sms.mmsUrl }] : null;
   const { error } = await supabaseAdmin.from("notification_log").insert({
     id: logId(),
@@ -122,7 +125,7 @@ async function handleSms(e: Record<string, any>) {
     body_snippet: snippet(text, 280),
     thread_id: thread.id,
     employee_key: thread.employee_key ?? person?.key ?? null,
-    job_request_id: thread.job_request_id ?? null,
+    job_request_id: codeJob ?? thread.job_request_id ?? null,
     provider: "dialpad",
     provider_message_id: sms.id,
     attachments,

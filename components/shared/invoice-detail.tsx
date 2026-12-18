@@ -14,6 +14,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { BackRow } from "./back-link";
 import { JobHealthBanner } from "./job-health-banner";
 import { useRouter } from "next/navigation";
 import {
@@ -262,6 +263,8 @@ export default function InvoiceDetail({ id }: { id: string }) {
   const isFinalAndDone = isVoid || isSuperseded;
 
   return (
+    <>
+    <BackRow fallback="/invoices" />
     <div className="card">
       <div className="action-row" style={{ marginBottom: 12, alignItems: "baseline" }}>
         <h2 className="section-title" style={{ margin: 0, flex: 1 }}>
@@ -274,7 +277,6 @@ export default function InvoiceDetail({ id }: { id: string }) {
             </div>
           ) : null}
         </h2>
-        <Link href="/invoices" className="badge">← All Invoices</Link>
       </div>
 
       <JobHealthBanner
@@ -612,5 +614,6 @@ export default function InvoiceDetail({ id }: { id: string }) {
         </div>
       ) : null}
     </div>
+    </>
   );
 }

@@ -8,6 +8,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { BackRow } from "./back-link";
 import { useAppPaths } from "@/lib/nav/paths";
 import { ContactLink, EmailLink, PhoneLink } from "@/components/shared/contact-link";
 import { formatPhone } from "@/lib/dialpad/events";
@@ -181,9 +182,9 @@ export default function MessageThread({ id }: { id: string }) {
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
+      <BackRow fallback={paths.messages} />
       <div className="card">
         <div className="action-row" style={{ alignItems: "baseline", gap: 10 }}>
-          <Link href={paths.messages} style={{ fontSize: 13 }}>← Messages</Link>
           <h2 className="section-title" style={{ margin: 0, flex: 1 }}>{thread.subject || "(no subject)"}</h2>
           <span className="badge">{STATUS_LABEL[thread.status]}</span>
           {thread.status !== "done" ? (
@@ -206,13 +207,20 @@ export default function MessageThread({ id }: { id: string }) {
             </span>
           )}
           <button className="secondary" style={{ fontSize: 12, padding: "2px 8px" }} onClick={() => setLinking((v) => !v)} title="Link this conversation to a person or job">
-            {person && job ? "Change link" : "Link person / job"}
+            {person?.employee_key || job ? "Change person / job" : "Link person / job"}
           </button>
         </div>
         {linking && (
           <div className="grid2" style={{ marginTop: 10 }}>
             <div style={{ position: "relative" }}>
-              <label className="field-label">Person</label>
+              <label className="field-label">
+                Person
+                {thread.employee_key && (
+                  <button type="button" className="secondary" style={{ fontSize: 11, padding: "1px 6px", marginLeft: 8 }}
+                    title="This isn't them: take the person off this conversation"
+                    onClick={async () => { await linkThread(id, { employee_key: null }); reload(); }}>Clear</button>
+                )}
+              </label>
               <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type a name" style={{ width: "100%" }} />
               {found.length > 0 && (
                 <div className="card" style={{ position: "absolute", zIndex: 5, left: 0, right: 0, padding: 6, maxHeight: 220, overflow: "auto" }}>

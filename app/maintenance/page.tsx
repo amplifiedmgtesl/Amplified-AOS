@@ -4,13 +4,14 @@ import { useState } from "react";
 import { AppShell } from "@/components/layout/app-shell";
 import { UserManagement } from "@/components/shared/user-management";
 import PositionMaintenance from "@/components/shared/position-maintenance";
+import ScheduleView from "@/components/shared/schedule-view";
 import MasterRateCardEditor from "@/components/shared/master-rate-card-editor";
 import CompanySettingsEditor from "@/components/shared/company-settings-editor";
 import PayrollExportEditor from "@/components/shared/payroll-export-editor";
 import MessageTemplateEditor from "@/components/shared/message-template-editor";
 import PpeEditor from "@/components/shared/ppe-editor";
 
-type Tab = "users" | "positions" | "master_rate_card" | "company_settings" | "payroll_export" | "email_templates" | "ppe";
+type Tab = "users" | "positions" | "master_rate_card" | "company_settings" | "payroll_export" | "email_templates" | "ppe" | "schedule";
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "users",             label: "Users",             icon: "🔐" },
@@ -20,6 +21,7 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "payroll_export",    label: "Payroll Export",    icon: "💵" },
   { id: "email_templates",   label: "Message Templates", icon: "✉️" },
   { id: "ppe",               label: "PPE",               icon: "🦺" },
+  { id: "schedule",          label: "Schedule",          icon: "🕐" },
 ];
 
 export default function MaintenancePage() {
@@ -50,6 +52,7 @@ export default function MaintenancePage() {
       {tab === "payroll_export"    && <PayrollExportEditor />}
       {tab === "email_templates"   && <MessageTemplateEditor />}
       {tab === "ppe"               && <PpeEditor />}
+      {tab === "schedule"          && <ScheduleView />}
     </AppShell>
   );
 }

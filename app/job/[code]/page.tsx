@@ -8,7 +8,9 @@
 
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { crewSmsNumber, currentPpe, jobEmailAddress, loadJobContext, personName } from "@/lib/crew-texts/server";
+import { crewSmsNumber, currentPpe, loadJobContext, personName } from "@/lib/crew-texts/server";
+import { getConfig } from "@/lib/notifications/config";
+import { jobQuestionPrefix } from "@/lib/messages/threads";
 import { jobCalendarEvents } from "@/lib/crew-texts/calendar";
 import { googleCalendarUrl } from "@/lib/crew-texts/logic";
 import { supabaseAdmin } from "@/lib/supabase/admin";
@@ -37,7 +39,8 @@ export default async function JobPage({ params }: { params: Promise<{ code: stri
   const events = jobCalendarEvents(ctx);
   const sms = crewSmsNumber();
   const smsLabel = formatPhone(sms);
-  const jobEmail = jobEmailAddress(code);
+  const jobEmail = getConfig().fromEmail;
+  const question = jobQuestionPrefix(j.event_name, code);
 
   const street = [j.venue_address, j.venue_address_2].filter(Boolean).join(", ");
   const cityLine = [j.city, [j.state, j.venue_zip].filter(Boolean).join(" ")].filter(Boolean).join(", ") || j.city_state || "";
@@ -87,18 +90,25 @@ export default async function JobPage({ params }: { params: Promise<{ code: stri
         })}
         <div style={{ fontSize: 13, color: "#6b7280", marginTop: 6 }}>Your own arrival time is in your evening-before text.</div>
         {events.length > 0 && (
-          <div style={{ marginTop: 12, display: "flex", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
-            <a href={`/job/${code}/calendar`} style={btn}>📅 Add to calendar</a>
-            {events.length === 1 ? (
-              <a href={googleCalendarUrl(events[0])} target="_blank" rel="noreferrer" style={btn2}>Google Calendar</a>
-            ) : (
-              events.map((e) => (
-                <a key={e.uid} href={googleCalendarUrl(e)} target="_blank" rel="noreferrer" style={{ ...btn2, padding: "8px 10px", fontSize: 13 }}>
-                  Google: {e.label}
-                </a>
-              ))
-            )}
-          </div>
+          <details style={{ marginTop: 12 }}>
+            <summary style={{ ...btn, display: "inline-block", cursor: "pointer", listStyle: "none" }}>📅 Add to calendar</summary>
+            <div style={{ marginTop: 10, display: "grid", gap: 10 }}>
+              <div>
+                <a href={`/job/${code}/calendar`} style={btn2}>iPhone, Android or Outlook</a>
+                <div style={{ fontSize: 13, color: "#6b7280", marginTop: 4 }}>Adds {events.length === 1 ? "the day" : `all ${events.length} days`} at once.</div>
+              </div>
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 600, marginBottom: 6 }}>Google Calendar{events.length > 1 ? ": one day at a time" : ""}</div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>
+                  {events.map((e) => (
+                    <a key={e.uid} href={googleCalendarUrl(e)} target="_blank" rel="noreferrer" style={{ ...btn2, padding: "8px 10px", fontSize: 13 }}>
+                      Add {e.label}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </details>
         )}
       </section>
 
@@ -134,8 +144,8 @@ export default async function JobPage({ params }: { params: Promise<{ code: stri
       <section style={box}>
         <h2 style={h2}>Questions?</h2>
         <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
-          <a href={`sms:+1${sms}?&body=${encodeURIComponent(`Question about ${j.event_name || "the job"}: `)}`} style={btn}>💬 Text us</a>
-          <a href={`mailto:${jobEmail}?subject=${encodeURIComponent(`Question: ${j.event_name || "job"}`)}`} style={btn2}>✉️ Email us</a>
+          <a href={`sms:+1${sms}?&body=${encodeURIComponent(`${question}: `)}`} style={btn}>💬 Text us</a>
+          <a href={`mailto:${jobEmail}?subject=${encodeURIComponent(question)}`} style={btn2}>✉️ Email us</a>
         </div>
         <div style={{ fontSize: 13, color: "#6b7280", marginTop: 8 }}>
           Text {smsLabel} · Email <a href={`mailto:${jobEmail}`}>{jobEmail}</a>

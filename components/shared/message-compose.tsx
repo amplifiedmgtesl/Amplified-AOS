@@ -12,6 +12,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { BackRow } from "./back-link";
 import { useAppPaths } from "@/lib/nav/paths";
 import { useSearchParams } from "next/navigation";
 import { fillTemplate, type FillResult } from "@/lib/messages/fill";
@@ -335,6 +336,8 @@ export default function MessageCompose() {
   const missingFor = (f: { result: FillResult }) => [...f.result.missing.map((m) => `[${m}]`), ...f.result.unknown.map((u) => `[${u}] (unknown)`)].join(", ");
 
   return (
+    <>
+    <BackRow fallback={paths.messages} />
     <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1fr) minmax(0,1fr)", gap: 16, alignItems: "start" }} className="template-editor-grid">
       {/* ── Left: who and what ───────────────────────────────────────── */}
       <div className="card">
@@ -346,7 +349,6 @@ export default function MessageCompose() {
               <button className={isText ? undefined : "secondary"} onClick={() => switchMode("sms")}>💬 Text</button>
             </span>
           )}
-          <Link href={paths.messages} className="secondary" style={{ fontSize: 13 }}>Back to Messages</Link>
         </div>
 
         {runId && (
@@ -522,5 +524,6 @@ export default function MessageCompose() {
         )}
       </div>
     </div>
+    </>
   );
 }

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { BackLink } from "./back-link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase/client";
 import { upsertClient } from "@/lib/store/app-store";
@@ -272,14 +273,7 @@ export default function ClientDetail({ clientId }: { clientId?: string }) {
     );
   }
 
-  const backLink = (
-    <Link href="/clients" className="secondary" style={{
-      display: "inline-block", textDecoration: "none", padding: "6px 12px",
-      border: "1px solid var(--border, #e5e7eb)", borderRadius: 6, fontSize: 13,
-    }}>
-      ← Back to clients
-    </Link>
-  );
+  const backLink = <BackLink fallback="/clients" />;
 
   if (loading) return <div className="muted">Loading client…</div>;
 

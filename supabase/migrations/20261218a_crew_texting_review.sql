@@ -106,7 +106,7 @@ END $$;
 ALTER TABLE job_requests ENABLE TRIGGER job_requests_audit_trg;
 
 -- ── Text template wording for the new tabs ──────────────────────────────
-UPDATE message_templates SET description = 'Sent with "Text booked crew" on the job''s Assigned Crew tab, with the You''re booked email.'
+UPDATE message_templates SET description = 'Sent with "Text booked crew" on the job''s Messages tab, with the You''re booked email.'
   WHERE key = 'sms_booked';
 
 -- ── Email templates for invites and booking (John's review #3, #7) ──────
@@ -117,7 +117,7 @@ INSERT INTO message_templates (id, key, channel, name, description, subject, bod
  E'Hi [first name],\n\n[invite text]\n\nWhere: [venue], [city]\nDays: [dates]\n\nReply to this email with YES and the days you can work, or NO.\n\nAmplified Jobs',
  NULL, 205),
 ('sys-email_booked', 'email_booked', 'email', 'You''re booked (email)',
- 'Sent with the You''re booked text from "Text booked crew" on Assigned Crew: their own days and arrival times, calendar link, and the PPE and payroll setup steps only when they need them.',
+ 'Sent with the You''re booked text from "Text booked crew" on the job''s Messages tab: their own days and arrival times, calendar link, and the PPE and payroll setup steps only when they need them.',
  'You''re booked: [job], [dates]',
  E'Hi [first name],\n\nYou''re booked for [job] at [venue].\n[venue address]\n\nYour days:\n[items]\n\nAdd them to your calendar: [calendar link]\nJob details, map and lead: [job link]\n\n[crew instructions]\n\nBefore your first shift, read and acknowledge the required tools and PPE: [ppe link]\n\n[payroll setup]\n\nQuestions? Reply to this email.\n\nAmplified Jobs',
  '[day] [date]: arrive [start], [position]', 215)

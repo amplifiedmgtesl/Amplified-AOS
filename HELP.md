@@ -4,6 +4,8 @@ Welcome to the Amplified Operations Suite (AOS). This guide explains each screen
 
 ## Getting started {#overview}
 
+**Going back.** Every page under another one has **← Back** at the top left. It takes you to the page you came from.
+
 **Signing in.** Use the email and password your manager set up for you. What you see depends on your role:
 
 - **Admin**: everything.
@@ -237,6 +239,8 @@ This tab checks the job automatically and lists anything that needs fixing. See 
 4. When the person has agreed to work, tick **Confirmed**.
 5. Keep going until no day is short.
 
+**Evening before** shows each person's answer to the evening-before text: **✓ coming**, **✗ not coming** or **no reply** (texted, no answer yet). The day header counts anyone not coming or not replying. Under the name, **not told yet** means they haven't had the You're booked text or email, and **no PPE ack** means they haven't acknowledged the PPE list. Send those from the job's **Messages** tab.
+
 **Copy ↑** copies the previous day's crew onto this day, which helps when the same people work every day. Anyone already on the day is skipped.
 
 **Two positions or shifts in one day.** Everyone has two lines, the same as Timekeeping. Line 2 has the same position, specialty and shift as line 1 until you change it. If someone works one role and then another, change line 2 and put the second times there. Each line fills its own seat. Don't add the person twice: each person can be on a day only once.
@@ -276,7 +280,9 @@ Anyone with an AOS login can use these. Texts go from the Crew number, emails fr
 
 The page must be **ready** before the booked and evening-before messages can go: a venue name, a street address and city, and a time on every work day (call time, else start time). Until then those buttons are grey; hover to see what's missing. Invites don't need it.
 
-**Email us** goes to the job's own address (job-xxxxxx@amplified-aos.com), so the email lands in Messages already linked to the job.
+**Add to calendar** opens two choices: **iPhone, Android or Outlook** adds all their days at once; **Google Calendar** has an **Add** button per day.
+
+**Text us** and **Email us** go to the Crew number and jobs@amplified-aos.com, and start the message with "Question about [job] ([code])". AOS reads the code and files the message on the job. If someone writes without it, it still lands in Messages; link the job by hand.
 
 ### Invites {#invites}
 
@@ -291,18 +297,17 @@ The **Invites** tab asks people if they can work:
 
 ### Booked crew {#booked-crew}
 
-**Crew messages**, under the crew on **Assigned Crew**:
+On the job's **Messages** tab:
 - **Text booked crew** sends everyone not yet sent a short **You're booked** text with the crew page link, and a **You're booked email** with their own days and arrival times, a calendar link for their days, the crew page link, Crew Instructions, the PPE link if they haven't acknowledged the list, and the payroll setup steps if they're not in Paychex. The PPE and payroll setup texts still go too.
-- **PPE** shows ✓ once they've tapped "I've read this" on their PPE page. **Payroll** shows ✓ once they have a Paychex ID.
-- Each day shows the **evening-before** text: **✓ coming** (they replied YES), **✗ not coming**, or **no reply**.
-- The evening-before text goes by itself 12 hours before each person's arrival, between 8 AM and 9 PM job time. Their arrival is their planned In time, else the day's call time, else its start. **Send now** on a day sends it right away to everyone that day who hasn't had it.
+- Who's had what shows on **Assigned Crew**: the **Evening before** column, and **not told yet**, **no PPE ack** and **no Payroll ID** under the name.
+- The evening-before text goes by itself 12 hours before each person's arrival, only between 8 AM and 9 PM job time. When 12 hours before falls outside those hours it goes earlier (9 PM), never later. Someone booked after 9 PM for the next morning gets no text. Their arrival is their planned In time, else the day's call time, else its start. **Send now** on a day sends it right away to everyone that day who hasn't had it.
 - **Not coming** and **no reply** also show by the name in **Timekeeping**, with a count in the day header, and in the job's **Health Check**.
 
 ### The job's Messages tab {#job-messages}
 
 Every text, email and voicemail on the job. Each kind of bulk send (Invites, Booked, PPE, Payroll setup, Evening-before) is **one line** ("2 sends · 145 people"). Click it to see each send, who it went to and whether it arrived; there's no Reply on a bulk line. Replies and conversations are a line each; click one to read and answer it.
 
-Narrow it with **In and out / Incoming / Outgoing**, the type (Text, Email, Voicemail), the category, **Needs a person**, and **Search by name**. **✉️ New email** and **💬 New text** start a message to the job's crew.
+Narrow it with **In and out / Incoming / Outgoing**, the type (Text, Email, Voicemail), the category, **Needs a person**, and **Search by name**. **✉️ Email crew** and **💬 Text crew** start a message to the job's crew. **Text booked crew** and the evening-before **Send now** buttons are at the top (see Booked crew above).
 
 On the dev (preview) system every text goes to the test number and every email to you, and only the first of a group is delivered.
 
@@ -561,7 +566,7 @@ The list stays on the tab and dropdowns you last used, also when you come back f
 
 Open a conversation to read it and reply. The newest message is at the top. Each message shows the address or number it went to or came from; click an email address to start a New email to it, or a phone number to call it. **Send reply** sends from jobs@amplified-aos.com in the same thread and marks it done. You can start from a template; any fill-in that can't be filled shows in red and stops the send. Quoted earlier emails are hidden: **Show quoted text** shows them.
 
-When an email comes from an address AOS doesn't know, use **Link person / job** to attach it to the right person and job.
+**Link person / job** (or **Change person / job**) at the top of a conversation sets the person and job. AOS links the person by their email address or phone number, and the job only from the crew page's code or a reply to a job message; voicemails are never linked to a job. If it got it wrong, pick another person or job; **Clear** takes the person off.
 
 AOS hides Social Security numbers and bank or card numbers in emails it receives (🔒 shows when it did). Attachments are listed by name.
 
@@ -580,7 +585,7 @@ Every email, text and voicemail with a person is listed, newest first, under **M
 
 ### New email {#new-email}
 
-**✉️ New email** on Messages, **✉️ Email** on an employee, or **✉️ Email crew** on a job.
+**✉️ New email** on Messages, **✉️ Email** on an employee, or **✉️ Email crew** on the job's Messages tab.
 
 1. Pick a **Job** if it's about one: it fills [job], [venue] and each person's own days. **+ Crew** adds everyone assigned. **All days** narrows to one day's crew.
 2. Add people by name, or type an email address, including someone who isn't in AOS yet (their reply still comes back here, linked to the job). A typed address that belongs to one employee is linked to them. Untick anyone who shouldn't get it. People with no email address are listed and skipped.
@@ -700,6 +705,10 @@ To change someone's role or reset their password, click **Edit** next to them. L
 
 **Maintenance → PPE** holds the Required Tools & PPE list crew read on the job page and acknowledge on their own PPE page. Edit it and click **Save as version …**. A new version asks everyone to acknowledge it again the next time they're booked or texted the evening before. The header shows how many have acknowledged the current version.
 
+### Schedule {#schedule}
+
+**Maintenance → Schedule** lists what AOS does on its own at set times: the evening-before text (and its 8 AM–9 PM rule) and the weekly Paychex update. It's view only.
+
 ### Message Templates {#email-templates}
 
 **Maintenance → Message Templates** holds the wording of the emails AOS sends from **jobs@amplified-aos.com**. Admins edit them; nothing has to change in the program to change the wording.
@@ -716,6 +725,6 @@ How fill-ins work:
 - A bracket AOS doesn't know (a typo like **[frist name]**) shows in red and the email can't be sent.
 - **[items]** on a line of its own becomes one line per shift. **Line per shift** sets how each line reads, using **[day]**, **[date]**, **[call time]**, **[start]**, **[end]**, **[position]** and **[hours]**.
 
-Text templates (**Type: Text**) have no subject and a character counter. A line keeps its place even when a fill-in is empty. The crew texts AOS sends use the text templates marked ⚙: **Availability invite**, **You're booked**, **PPE acknowledgment**, **Payroll setup** and **Evening before**. Their extra fill-ins are **[job link]**, **[ppe link]**, **[arrival]**, **[lead]**, **[lead phone]** and **[city]**; the preview shows examples.
+Text templates (**Type: Text**) have no subject and a character counter. A line keeps its place even when a fill-in is empty. The crew texts AOS sends use the text templates marked ⚙: **Availability invite**, **You're booked**, **PPE acknowledgment**, **Payroll setup** and **Evening before**. Their extra fill-ins are **[job link]**, **[ppe link]**, **[arrival]**, **[lead]**, **[lead phone]**, **[city]**, **[calendar link]**, **[payroll setup]** and **[crew instructions]**; the preview shows examples.
 
 **Send test to me** sends the preview to your own email address only (a text template: to the test number). Templates marked ⚙ are used by an automated email: they can be edited but not removed.

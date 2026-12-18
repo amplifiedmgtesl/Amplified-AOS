@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { BackLink } from "./back-link";
 import { appliedDifferences, EMPLOYEE_APPLICATION_FORM_ID } from "@/lib/jotform/application";
 import ProfilePaychex from "@/components/shared/profile-paychex";
 import {
@@ -180,14 +181,7 @@ export default function EmployeeProfile({
     router.push(basePath);
   }
 
-  const backLink = (
-    <Link href={basePath} className="secondary" style={{
-      display: "inline-block", textDecoration: "none", padding: "6px 12px",
-      border: "1px solid var(--border, #e5e7eb)", borderRadius: 6, fontSize: 13,
-    }}>
-      ← Back to directory
-    </Link>
-  );
+  const backLink = <BackLink fallback={basePath} />;
 
   if (!activeEmployee) {
     return (

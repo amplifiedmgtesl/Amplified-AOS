@@ -133,3 +133,19 @@ describe("isAutoReply", () => {
     expect(isAutoReply(null, "ana@gmail.com")).toBe(false);
   });
 });
+
+import { jobCodesInText, jobQuestionPrefix } from "@/lib/messages/threads";
+
+describe("job code in a question (John 12/18)", () => {
+  it("reads the bracketed code from the crew page's subject or text", () => {
+    expect(jobCodesInText("Re: Question about WWE Houston (K7QM2X)")).toEqual(["K7QM2X"]);
+    expect(jobCodesInText("Question about TEST (tstjob): what time?")).toEqual([]);
+    expect(jobCodesInText("Question about TEST (TSTJOB): what time?")).toEqual(["TSTJOB"]);
+    expect(jobCodesInText("no code here (maybe)")).toEqual([]);
+    expect(jobCodesInText(null)).toEqual([]);
+  });
+  it("builds the pre-filled line", () => {
+    expect(jobQuestionPrefix("WWE Houston", "k7qm2x")).toBe("Question about WWE Houston (K7QM2X)");
+    expect(jobQuestionPrefix(null, "K7QM2X")).toBe("Question about the job (K7QM2X)");
+  });
+});

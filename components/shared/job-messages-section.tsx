@@ -101,8 +101,8 @@ export function JobMessagesSection({ jobRequestId }: { jobRequestId: string }) {
         </label>
         <input placeholder="Search by name" value={search} onChange={(e) => setSearch(e.target.value)} style={{ flex: "1 1 160px" }} />
         <button type="button" className="secondary" onClick={() => setReloads((n) => n + 1)} title="Check for new messages">↻</button>
-        <Link href={paths.newMessage(`job=${encodeURIComponent(jobRequestId)}`)}><button type="button">✉️ New email</button></Link>
-        <Link href={paths.newMessage(`mode=text&job=${encodeURIComponent(jobRequestId)}`)}><button type="button">💬 New text</button></Link>
+        <Link href={paths.newMessage(`job=${encodeURIComponent(jobRequestId)}`)}><button type="button" title="Email anyone, or this job's crew with their own days and times">✉️ Email crew</button></Link>
+        <Link href={paths.newMessage(`mode=text&job=${encodeURIComponent(jobRequestId)}`)}><button type="button" title="Text anyone, or this job's crew">💬 Text crew</button></Link>
       </div>
 
       {!msgs ? <div className="muted">Loading…</div> : lines.length === 0 ? (

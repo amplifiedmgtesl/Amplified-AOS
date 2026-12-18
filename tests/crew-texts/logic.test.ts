@@ -27,10 +27,14 @@ describe("evening-before send time", () => {
     // 10 AM arrival → 10 PM the day before → 9 PM.
     expect(dayTextSendAt("2026-11-19", 10 * 60, tz).sendAt.toISOString()).toBe("2026-11-19T03:00:00.000Z");
   });
-  it("an evening arrival moves the text up to 8 AM the same day", () => {
-    const { sendAt } = dayTextSendAt("2026-11-19", 19 * 60, tz); // 7 AM → 8 AM
-    expect(sendAt.toISOString()).toBe("2026-11-19T14:00:00.000Z");
-    expect(dayWord("2026-11-19", sendAt, tz)).toBe("Today");
+  it("an evening arrival moves the text earlier, to 9 PM the night before (never under 12 hours)", () => {
+    const { sendAt } = dayTextSendAt("2026-11-19", 19 * 60, tz); // 7 AM → 9 PM 11/18
+    expect(sendAt.toISOString()).toBe("2026-11-19T03:00:00.000Z");
+    expect(dayWord("2026-11-19", sendAt, tz)).toBe("Tomorrow");
+  });
+  it("a late-night arrival (12 hours before = after midnight) also goes 9 PM the evening before", () => {
+    // 1 PM arrival → 1 AM → 9 PM 11/18.
+    expect(dayTextSendAt("2026-11-19", 13 * 60, tz).sendAt.toISOString()).toBe("2026-11-19T03:00:00.000Z");
   });
   it("handles daylight saving", () => {
     expect(localToUtc("2026-07-01", 8 * 60, "America/New_York").toISOString()).toBe("2026-07-01T12:00:00.000Z");

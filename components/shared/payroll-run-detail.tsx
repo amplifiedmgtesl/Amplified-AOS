@@ -2,6 +2,7 @@
 
 import { sentWaiting } from "@/components/shared/payroll-readiness-flag";
 import Link from "next/link";
+import { BackRow } from "./back-link";
 import PayrollPayEmails from "@/components/shared/payroll-pay-emails";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -702,6 +703,7 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
 
   return (
     <div style={{ display: "grid", gap: 16 }}>
+      <BackRow fallback="/payroll" />
       {/* Header — no longer needs hide-print since the print stream
           lives on a separate route. Kept as the on-screen view only. */}
       <div className="card">
@@ -713,7 +715,6 @@ export default function PayrollRunDetail({ runId }: { runId: string }) {
             <span style={{ marginLeft: 12 }}>{statusBadge(run.status)}</span>
             <span className="record-id" title="Payroll run id" style={{ marginLeft: 8 }}>{run.id}</span>
           </h2>
-          <Link href="/payroll" className="badge">← All Runs</Link>
         </div>
 
         {/* Action buttons (separate row so the back link stays anchored) */}

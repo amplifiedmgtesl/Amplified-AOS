@@ -45,11 +45,6 @@ export function crewSmsNumber(): string {
   return (process.env.CREW_SMS_NUMBER || "7402675936").replace(/\D/g, "").slice(-10);
 }
 
-/** The job's own email address: mail to it lands in Messages on that job. */
-export function jobEmailAddress(shareCode: string): string {
-  return `job-${shareCode.toLowerCase()}@${domainOf(getConfig().fromEmail)}`;
-}
-
 export async function ensureShareCode(jobId: string): Promise<string> {
   const { data } = await supabaseAdmin.from("job_requests").select("share_code").eq("id", jobId).single();
   if (data?.share_code) return data.share_code as string;

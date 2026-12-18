@@ -101,15 +101,19 @@ export const DAY_TEXT_LATEST = 21 * 60;
 
 /**
  * When the evening-before text should go: 12 hours before arrival, moved into
- * 8 AM–9 PM job time. Too early (before 8 AM) → 8 AM that morning; too late
- * (after 9 PM) → 9 PM. Never after arrival.
+ * 8 AM–9 PM job time, and always earlier, never later (John 12/18): after
+ * 9 PM → 9 PM that evening; before 8 AM → 9 PM the evening before.
  */
 export function dayTextSendAt(eventDate: string, arrivalMinutes: number, tz: string): { sendAt: Date; arriveAt: Date } {
   const arriveAt = localToUtc(eventDate, arrivalMinutes, tz);
   let sendAt = new Date(arriveAt.getTime() - DAY_TEXT_HOURS_BEFORE * 3600000);
   const sendLocal = localMinutes(sendAt, tz);
   const sendDay = localDate(sendAt, tz);
-  if (sendLocal < DAY_TEXT_EARLIEST) sendAt = localToUtc(sendDay, DAY_TEXT_EARLIEST, tz);
+  if (sendLocal < DAY_TEXT_EARLIEST) {
+    const prev = new Date(`${sendDay}T12:00:00Z`);
+    prev.setUTCDate(prev.getUTCDate() - 1);
+    sendAt = localToUtc(prev.toISOString().slice(0, 10), DAY_TEXT_LATEST, tz);
+  }
   else if (sendLocal > DAY_TEXT_LATEST) sendAt = localToUtc(sendDay, DAY_TEXT_LATEST, tz);
   if (sendAt.getTime() >= arriveAt.getTime()) sendAt = new Date(arriveAt.getTime() - 3600000);
   return { sendAt, arriveAt };

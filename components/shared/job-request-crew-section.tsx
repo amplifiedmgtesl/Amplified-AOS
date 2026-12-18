@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PayrollReadinessFlag } from "./payroll-readiness-flag";
+import { useDayReplies } from "@/lib/crew-texts/replies-client";
 import { supabase } from "@/lib/supabase/client";
 import {
   loadJobRequestDays,
@@ -190,6 +191,11 @@ export function JobRequestCrewSection({
   // line 2 is a different role, a linked row (#125/#126).
   const [rows, setRows] = useState<JobRequestAssignment[]>([]);
   const [names, setNames] = useState<Map<string, Name>>(new Map());
+  /** Crew who acknowledged the current PPE version (null = no PPE list yet). */
+  const [ppeAcked, setPpeAcked] = useState<Set<string> | null>(null);
+  const [replyKey, setReplyKey] = useState(0);
+  const replies = useDayReplies(jobRequestId, replyKey);
+  const todayIso = useMemo(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }, []);
   const [shifts, setShifts] = useState<JobRequestShift[]>([]);
   const [positions, setPositions] = useState<Position[]>([]);
   const [specialties, setSpecialties] = useState<Specialty[]>([]);
@@ -246,7 +252,15 @@ export function JobRequestCrewSection({
       ]);
       setShifts(shiftList);
       setRows(allAsg);
-      setNames(await loadNames(Array.from(new Set(allAsg.map((a) => a.employeeKey).filter(Boolean) as string[]))));
+      const crewKeys = Array.from(new Set(allAsg.map((a) => a.employeeKey).filter(Boolean) as string[]));
+      setNames(await loadNames(crewKeys));
+      setReplyKey((k) => k + 1);
+      const { data: pv } = await supabase.from("ppe_versions").select("version").order("version", { ascending: false }).limit(1);
+      const version = (pv ?? [])[0]?.version as number | undefined;
+      if (version && crewKeys.length) {
+        const { data: acks } = await supabase.from("ppe_acks").select("employee_key").eq("version", version).in("employee_key", crewKeys);
+        setPpeAcked(new Set(((acks ?? []) as any[]).map((r) => r.employee_key)));
+      } else setPpeAcked(version ? new Set() : null);
 
       const groupedNeeds: Record<string, JobRequestCrewNeed[]> = {};
       for (const d of ds) groupedNeeds[d.id] = [];
@@ -833,6 +847,12 @@ export function JobRequestCrewSection({
                         borderRadius: 999, padding: "1px 8px", fontWeight: 700,
                       }}>+{extras} extra</span>
                     )}
+                    {replies.label(d.eventDate) && (
+                      <span title="Answers to the evening-before text" style={{
+                        background: "#fff", color: "#b91c1c",
+                        borderRadius: 999, padding: "1px 8px", fontWeight: 700,
+                      }}>{replies.label(d.eventDate)}</span>
+                    )}
                   </span>
                 </button>
 
@@ -889,7 +909,7 @@ export function JobRequestCrewSection({
                             <th style={{ textAlign: "left" }} title="Grey = the day's schedule; dark = this person's own time">Planned In</th>
                             <th style={{ textAlign: "left" }}>Planned Out</th>
                             <th title="They've agreed to work this day">Confirmed</th>
-                            <th title="A reminder was sent (the spreadsheet's Reminder Sent column)">Reminder</th>
+                            <th title="The evening-before text: sent 12 hours before their arrival. Shows their answer.">Evening before</th>
                             <th style={{ textAlign: "left" }}>Notes</th>
                             <th></th>
                           </tr>
@@ -1014,6 +1034,14 @@ export function JobRequestCrewSection({
                                           onClick={() => setMoveModal({ mainId: main.id, dayId: "" })}
                                           title="Move to another day" aria-label={`Move ${name} to another day`}>📅</button>
                                         <PayrollReadinessFlag employeeKey={main.employeeKey} />
+                                        {main.employeeKey && d.eventDate >= todayIso && !main.bookedTextAt && (
+                                          <span className="hide-print" title="They haven't had the You're booked text or email. Send it from the Messages tab."
+                                            style={{ marginLeft: 6, color: "#a0620a", fontSize: 11, fontStyle: "italic", whiteSpace: "nowrap" }}>not told yet</span>
+                                        )}
+                                        {main.employeeKey && d.eventDate >= todayIso && ppeAcked && !ppeAcked.has(main.employeeKey) && (
+                                          <span className="hide-print" title="They haven't read and acknowledged the current PPE list"
+                                            style={{ marginLeft: 6, color: "#a0620a", fontSize: 11, fontStyle: "italic", whiteSpace: "nowrap" }}>no PPE ack</span>
+                                        )}
                                       </div>
                                     </div>
                                   </div>
@@ -1026,11 +1054,10 @@ export function JobRequestCrewSection({
                                     checked={main.confirmed} onChange={(e) => void setShared(p, { confirmed: e.target.checked })} />
                                 </td>
                                 <td rowSpan={2} className="check-cell">
-                                  <input type="checkbox" aria-label={`Reminder sent, ${name}`} disabled={disabled}
-                                    checked={!!main.reminderSent} onChange={(e) => void setShared(p, { reminderSent: e.target.checked })} />
-                                  {main.coming === "yes" && <div style={{ color: "#166534", fontSize: 11, fontWeight: 600 }} title="Replied YES to the evening-before text">✓ coming</div>}
-                                  {main.coming === "no" && <div style={{ color: "#b91c1c", fontSize: 11, fontWeight: 600 }} title="Replied NO to the evening-before text">✗ not coming</div>}
-                                  {!main.coming && main.dayTextAt && <div className="muted" style={{ fontSize: 11 }} title="Evening-before text sent, no reply yet">texted</div>}
+                                  {main.coming === "yes" ? <div style={{ color: "#166534", fontSize: 12, fontWeight: 600 }} title="Replied YES to the evening-before text">✓ coming</div>
+                                    : main.coming === "no" ? <div style={{ color: "#b91c1c", fontSize: 12, fontWeight: 600 }} title="Replied NO to the evening-before text">✗ not coming</div>
+                                    : main.dayTextAt ? <div style={{ color: "#b45309", fontSize: 12, fontWeight: 600 }} title={`Texted ${new Date(main.dayTextAt).toLocaleString([], { month: "numeric", day: "numeric", hour: "numeric", minute: "2-digit" })}; no answer yet`}>no reply</div>
+                                    : <span className="muted" title="Not sent yet">·</span>}
                                 </td>
                                 <td rowSpan={2}>
                                   {/* #4 (dev test 12/13): a box as tall as both lines, so a
