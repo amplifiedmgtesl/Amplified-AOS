@@ -41,11 +41,11 @@ async function needTemplate(key: string) {
 
 const sentOk = (s: string) => s === "sent" || s === "queued";
 
-/** A text, as a sentence for an email: no "AES:" / "This is Amplified Event Services (AES)." opener, no STOP line. */
+/** A text, as a sentence for an email: no "AES:" / "This is Amplified Event Solutions (AES)." opener, no STOP line. */
 export function inviteSentence(text: string): string {
   return text
     .replace(/^\s*AES:\s*/i, "")
-    .replace(/^\s*This is Amplified Event Services(\s*\(AES\))?[.:]\s*/i, "")
+    .replace(/^\s*This is Amplified Event Solutions(\s*\(AES\))?[.:]\s*/i, "")
     .replace(/\s*Reply STOP to opt out\.?\s*$/i, "")
     .trim();
 }

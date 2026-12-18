@@ -58,7 +58,7 @@ export default async function JobPage({ params }: { params: Promise<{ code: stri
 
   return (
     <main style={{ maxWidth: 640, margin: "0 auto", padding: "20px 14px 40px", fontFamily: "system-ui, -apple-system, sans-serif", color: "#111827", background: "#f9fafb", minHeight: "100vh" }}>
-      <div style={{ fontSize: 13, color: "#6b7280", marginBottom: 4 }}>Amplified Event Services</div>
+      <div style={{ fontSize: 13, color: "#6b7280", marginBottom: 4 }}>Amplified Event Solutions</div>
       <h1 style={{ fontSize: 24, margin: "0 0 14px" }}>{j.event_name || "Job details"}</h1>
 
       <section style={box}>

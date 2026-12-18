@@ -314,7 +314,7 @@ function fold(line: string): string {
 
 /** A calendar file (.ics) Apple Calendar, Outlook and phones open. */
 export function icsCalendar(events: CalEvent[], now = new Date()): string {
-  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Amplified Event Services//AOS//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"];
+  const lines = ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//Amplified Event Solutions//AOS//EN", "CALSCALE:GREGORIAN", "METHOD:PUBLISH"];
   for (const e of events) {
     lines.push(
       "BEGIN:VEVENT",

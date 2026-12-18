@@ -25,7 +25,7 @@ export default async function PpePage({ params }: { params: Promise<{ token: str
   const first = (emp.preferred_name || emp.first_name || "").trim();
   return (
     <main style={{ maxWidth: 640, margin: "0 auto", padding: "20px 14px 40px", fontFamily: "system-ui, -apple-system, sans-serif", color: "#111827", background: "#f9fafb", minHeight: "100vh" }}>
-      <div style={{ fontSize: 13, color: "#6b7280", marginBottom: 4 }}>Amplified Event Services</div>
+      <div style={{ fontSize: 13, color: "#6b7280", marginBottom: 4 }}>Amplified Event Solutions</div>
       <h1 style={{ fontSize: 22, margin: "0 0 6px" }}>Required tools &amp; PPE</h1>
       <div style={{ marginBottom: 14 }}>{first ? `${first}, please` : "Please"} read this before your first shift.</div>
       <PpeAck token={token} version={ppe.version} body={ppe.body} done={(ack ?? [])[0]?.acknowledged_at ?? null} />
